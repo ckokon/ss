@@ -626,10 +626,10 @@
       // =====================================================================
       // SpringServe tile IMAGE in the second card of the top row (clickable_image)
       // =====================================================================
-      const IMG_TILES_URL = 'https://tiles.springserve.com/nv/1045261?w=300&h=250&sizes=300x250&native_template=clickable_image'; // cb is appended on every request
+      const IMG_TILES_URL = 'https://tiles.springserve.com/nvr/21133?w=300&h=250&sizes=300x250&native_template=clickable_image&content_keywords=sc'; // cb is appended on every request
       const IMG_TILE_UA = TILE_UA;  // '' = don't send
       const IMG_TILE_IP = TILE_IP;  // '' = don't send
-      const IMG_FIT = 'cover';             // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
+      const IMG_FIT = 'contain';             // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
 
       const imgCard = document.querySelectorAll('#t1 .card')[1];
       const imgSlot = document.createElement('div'); imgSlot.className = 'imgslot';
