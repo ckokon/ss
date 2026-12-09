@@ -389,7 +389,7 @@
       // SpringServe tile video in the first card of the top row (Google IMA)
       // =====================================================================
       // Request settings (same defaults as the reference page)
-      const TILES_URL = 'https://tiles.springserve.com/nv/805115?sizes=480x270';
+      const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=480&h=270&sizes=480x270&native_template=clickable_video';
       const TILE_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36'; // '' = don't send
       const TILE_IP = '101.234.148.10';   // '' = don't send
       const FIRE_TRACKERS = true;         // false = log only; trackers are also stripped from the VAST given to IMA
@@ -626,9 +626,9 @@
       // =====================================================================
       // SpringServe tile IMAGE in the second card of the top row (clickable_image)
       // =====================================================================
-      const IMG_TILES_URL = 'https://tiles.springserve.com/nv/1045261?w=320&h=1080&native_template=clickable_image&&cb=1766142658032'; // cb is replaced on every request
-      const IMG_TILE_UA = 'Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36'; // '' = don't send
-      const IMG_TILE_IP = '203.117.45.22';   // '' = don't send
+      const IMG_TILES_URL = 'https://tiles.springserve.com/nv/1045261?w=320&h=1080&native_template=clickable_image'; // cb is appended on every request
+      const IMG_TILE_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36'; // '' = don't send
+      const IMG_TILE_IP = '101.234.148.10';   // '' = don't send
       const IMG_FIT = 'contain';             // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
 
       const imgCard = document.querySelectorAll('#t1 .card')[1];
