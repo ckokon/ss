@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming Rows</title>
+<meta name="claude:search" content="A dark streaming-service home screen with two titled rows of show cards, Asian Spotlight and Original & Exclusive. Each row is a horizontal carousel you can scroll by trackpad, drag, arrow buttons or keyboard. Looks like a TV streaming app browse page with poster tiles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Anton&family=Bebas+Neue&family=Cinzel:wght@700&family=Playfair+Display:ital,wght@0,700;1,700&family=Oswald:wght@600&family=Righteous&display=swap" rel="stylesheet">
+<!-- Google IMA SDK: plays the SpringServe VAST video inside the first tile -->
+<script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+<style>
+/* VOICE: a late-night streaming app, calm and cinematic
+   IDEA: the browse screen of a TV service — rows of poster tiles
+   PICTURE: the tiles themselves, each a painted key-art card
+   COLOUR and TYPE: deep navy #05081a field, white headings in Outfit 700, per-show title lettering
+   LAYOUT: centered row titles, full-bleed sideways scrollers with edge arrows */
+:root{color-scheme:dark;--bg:#05081a;--ink:#f4f6ff;--muted:#8d93b0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<style>
+main{padding:clamp(40px,8vw,120px) 0 80px}
+.row{margin-bottom:clamp(48px,7vw,96px)}
+.row h2{text-align:center;font-weight:700;font-size:clamp(28px,3.4vw,46px);line-height:1.05;margin:0 0 clamp(28px,4vw,56px);letter-spacing:-.01em}
+.wrap{position:relative}
+.track{display:flex;gap:clamp(12px,1.4vw,22px);overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;
+  padding:10px max(5vw,16px) 18px;scroll-padding-inline:max(5vw,16px);scrollbar-width:none;cursor:grab;outline:none}
+.track::-webkit-scrollbar{display:none}
+.track.drag{cursor:grabbing;scroll-snap-type:none;scroll-behavior:auto}
+.track.drag .card{pointer-events:none}
+.card{flex:0 0 clamp(240px,22vw,420px);aspect-ratio:16/9;border-radius:6px;scroll-snap-align:start;position:relative;overflow:hidden;
+  isolation:isolate;transition:transform .25s ease,box-shadow .25s ease;box-shadow:0 6px 18px rgba(0,0,0,.45);text-decoration:none;color:#fff}
+.card:hover,.card:focus-visible{transform:scale(1.045);box-shadow:0 14px 34px rgba(0,0,0,.6),0 0 0 2px rgba(255,255,255,.85);z-index:2;outline:none}
+.card svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.ttl{position:absolute;left:7%;right:7%;top:50%;transform:translateY(-50%);line-height:.95;text-shadow:0 3px 12px rgba(0,0,0,.55)}
+.ttl small{display:block;font-size:.42em;letter-spacing:.08em;opacity:.85;margin-bottom:.15em}
+.badge{position:absolute;top:8px;left:8px;background:#fff;color:#111;font:700 12px/1 Outfit,sans-serif;padding:5px 8px;border-radius:20px}
+.nav{position:absolute;top:10px;bottom:18px;width:max(5vw,16px);min-width:44px;border:0;color:#fff;font-size:34px;cursor:pointer;z-index:3;
+  opacity:0;transition:opacity .2s;display:grid;place-items:center}
+.nav.prev{left:0;background:linear-gradient(90deg,rgba(5,8,26,.95),rgba(5,8,26,0))}
+.nav.next{right:0;background:linear-gradient(270deg,rgba(5,8,26,.95),rgba(5,8,26,0))}
+.wrap:hover .nav:not([disabled]),.nav:focus-visible{opacity:1}
+.nav[disabled]{pointer-events:none}
+.nav:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+@media (hover:none){.nav{display:none}}
+.note{text-align:center;color:var(--muted);font-size:13px;margin:0}
+.adslot{position:absolute;inset:0;z-index:1;background:#000;visibility:hidden}
+.adslot video{object-fit:cover}
+.card.ad.live .adslot{visibility:visible}
+.card.ad.live{transform:none!important}
+.lastframe{position:absolute;inset:0;width:100%;height:100%;z-index:2;cursor:pointer;background:#000}
+.adtag{position:absolute;right:8px;bottom:8px;z-index:3;pointer-events:none;background:rgba(0,0,0,.65);color:#fff;font:600 11px/1 Outfit,sans-serif;padding:4px 6px;border-radius:3px;display:none}
+.card.ad.live .adtag{display:block}
+.imgslot{position:absolute;inset:0;z-index:1;background:#000;overflow:hidden;cursor:pointer}
+.imgslot:empty{display:none}
+.imgslot .bg{position:absolute;inset:-20px;background:center/cover no-repeat;filter:blur(14px) brightness(.55)}
+.imgslot img{position:relative;display:block;width:100%;height:100%}
+.imgslot img.fit-contain{object-fit:contain}.imgslot img.fit-cover{object-fit:cover}
+</style>
+<main>
+  <section class="row" aria-labelledby="r1">
+    <h2 id="r1">Asian Spotlight</h2>
+    <div class="wrap">
+      <button class="nav prev" aria-label="Scroll Asian Spotlight left">‹</button>
+      <div class="track" id="t1" tabindex="0" aria-label="Asian Spotlight titles"></div>
+      <button class="nav next" aria-label="Scroll Asian Spotlight right">›</button>
+    </div>
+  </section>
+  <section class="row" aria-labelledby="r2">
+    <h2 id="r2">Original &amp; Exclusive</h2>
+    <div class="wrap">
+      <button class="nav prev" aria-label="Scroll Original and Exclusive left">‹</button>
+      <div class="track" id="t2" tabindex="0" aria-label="Original and Exclusive titles"></div>
+      <button class="nav next" aria-label="Scroll Original and Exclusive right">›</button>
+    </div>
+  </section>
+  <p class="note">Show titles and artwork are placeholders. Scroll with trackpad, drag, the edge arrows or ← → keys.</p>
+</main>
+<script>
+{
+// [title, kicker, font, size(em of card), bg1, bg2, accent, motif, isNew]
+const asian=[
+  ['Seoul Ledger','','Anton',2.1,'#1c2530','#4a5562','#c9d3dc','figures'],
+  ['The Quiet Tenant','','Oswald',1.7,'#0f4a5c','#2a8fa8','#bfe9f2','figure'],
+  ['Crimson Verdict','','Bebas Neue',2.4,'#5c0c0c','#c4241c','#ffb3a6','wings'],
+  ['Hand of Fortune','','Righteous',1.9,'#e9e6e0','#ffffff','#2b2b2b','cards'],
+  ['Silk Dynasty','','Playfair Display',1.9,'#1b120c','#4a3526','#f3e2c8','figures'],
+  ['Night Market','','Bebas Neue',2.3,'#2a0d3d','#d1386b','#ffd36b','lanterns',1],
+  ['Typhoon Season','','Oswald',1.8,'#0c1a2e','#36628f','#d6e6ff','waves'],
+  ['Moonlit Inn','','Cinzel',1.6,'#0b1730','#21437a','#ffe9a8','moon'],
+  ['Han River Blues','','Playfair Display',1.8,'#08283a','#1d6f8c','#a7e3ff','city'],
+  ['Last Train to Busan Bay','','Anton',1.5,'#262626','#6b6b6b','#ffcf3f','rails'],
+  ['Paper Cranes','','Cinzel',1.7,'#f2e9df','#d9c3ad','#8a2f2f','cranes',1],
+  ['Kowloon Nights','','Righteous',1.9,'#120a24','#5a1a7a','#3ff0ff','city']
+];
+const originals=[
+  ['Trickster','STUDIO SAGA','Cinzel',2.1,'#0e3d14','#7a4a18','#7dff6a','figure'],
+  ['Murder by the Thames','A MYSTERY','Playfair Display',1.5,'#3b6a7a','#c9a24a','#fff4d6','clock'],
+  ['Outer Rim Ranger','STARFALL','Bebas Neue',2.2,'#0a1420','#3b5a3a','#e6f0d8','planet'],
+  ['Sons of Olympus','','Cinzel',1.6,'#101b33','#3a5888','#ffe066','bolt',1],
+  ['Iron Night','REBORN','Anton',2.3,'#2b2b2b','#9a9a9a','#e02020','figure'],
+  ['Station 9','','Anton',2.6,'#b85a12','#f0a33c','#e11d1d','sirens'],
+  ['Deep Signal','','Oswald',1.9,'#031a2a','#0d5d7a','#5cf2d6','waves',1],
+  ['The Glass Estate','','Playfair Display',1.8,'#1a1a1a','#3d3a33','#e7d7a8','house'],
+  ['Neon Courier','','Righteous',2.0,'#1a0533','#ff2a8a','#29f0ff','city'],
+  ['Frontier Law','','Bebas Neue',2.3,'#4a2410','#c7742c','#fff0d0','mesa'],
+  ['Halcyon','','Cinzel',2.2,'#0b1b2e','#4b78a8','#ffffff','moon'],
+  ['Small Town Secrets','','Playfair Display',1.6,'#22301f','#6b8a4f','#f5f0d0','house']
+];
+const motif=(m,a)=>{
+  const o=`fill="${a}"`;
+  switch(m){
+    case 'figure':return `<path ${o} opacity=".35" d="M120 90c0-14 10-24 22-24s22 10 22 24-10 24-22 24-22-10-22-24zm-12 90c0-30 16-52 34-52s34 22 34 52z" transform="translate(30 0)"/>`;
+    case 'figures':return `<g fill="#000" opacity=".35"><circle cx="120" cy="70" r="20"/><path d="M85 180c0-40 15-80 35-80s35 40 35 80z"/><circle cx="170" cy="82" r="16"/><path d="M142 180c0-34 12-66 28-66s28 32 28 66z"/></g>`;
+    case 'wings':return `<path fill="#000" opacity=".35" d="M0 40C40 50 70 70 90 110 60 90 30 84 0 86zM200 20c-30 20-50 50-58 90 20-30 40-46 58-52z"/>`;
+    case 'cards':return `<g opacity=".8"><rect x="10" y="20" width="34" height="50" rx="3" fill="#2f6fb5" transform="rotate(-18 27 45)"/><rect x="160" y="110" width="34" height="50" rx="3" fill="#e2b33a" transform="rotate(16 177 135)"/><circle cx="170" cy="30" r="16" fill="none" stroke="#999" stroke-width="5"/><circle cx="40" cy="150" r="5" fill="#5a3fa0"/><circle cx="140" cy="40" r="4" fill="#2a8a6a"/><circle cx="60" cy="100" r="4" fill="#5a3fa0"/></g>`;
+    case 'lanterns':return [30,80,130,175].map((x,i)=>`<line x1="${x}" y1="0" x2="${x}" y2="${20+i%2*14}" stroke="${a}" stroke-width="1"/><ellipse cx="${x}" cy="${32+i%2*14}" rx="10" ry="13" fill="${a}" opacity=".75"/>`).join('');
+    case 'waves':return [130,150,170].map((y,i)=>`<path fill="none" stroke="${a}" stroke-opacity="${.25+i*.15}" stroke-width="3" d="M0 ${y}q25 -14 50 0t50 0 50 0 50 0"/>`).join('');
+    case 'moon':return `<circle cx="160" cy="44" r="26" ${o} opacity=".85"/><circle cx="172" cy="38" r="24" fill="rgba(0,0,0,.35)"/>`;
+    case 'city':return `<g ${o} opacity=".3">${[0,22,40,66,86,110,132,150,176].map((x,i)=>`<rect x="${x}" y="${120-(i*37%60)}" width="18" height="${60+(i*37%60)}"/>`).join('')}</g>`;
+    case 'rails':return `<g stroke="${a}" stroke-opacity=".5" stroke-width="2"><line x1="70" y1="180" x2="100" y2="110"/><line x1="130" y1="180" x2="100" y2="110"/></g>`;
+    case 'cranes':return [[40,40],[150,60],[70,150]].map(([x,y])=>`<path ${o} opacity=".55" d="M${x} ${y}l14 -10 6 10 14 -4 -10 12 4 10z"/>`).join('');
+    case 'clock':return `<g ${o} opacity=".35"><rect x="150" y="10" width="30" height="120"/><polygon points="150,10 165,-10 180,10"/><circle cx="165" cy="40" r="10" fill="#fff"/></g>`;
+    case 'planet':return `<circle cx="40" cy="30" r="40" fill="${a}" opacity=".18"/><line x1="120" y1="0" x2="170" y2="120" stroke="#8fd3ff" stroke-width="3" opacity=".7"/>`;
+    case 'bolt':return `<path fill="#ffe066" opacity=".8" d="M170 60l-18 40h14l-12 40 30-52h-15l12-28z"/>`;
+    case 'sirens':return `<circle cx="30" cy="30" r="30" fill="#ff3b3b" opacity=".3"/><circle cx="175" cy="30" r="30" fill="#3b7bff" opacity=".3"/>`;
+    case 'house':return `<path ${o} opacity=".25" d="M120 180v-60l35-30 35 30v60z"/>`;
+    case 'mesa':return `<path fill="#000" opacity=".3" d="M0 160l30-40h50l20 20 40-50h40l20 30v40z"/>`;
+  }return '';
+};
+const card=([t,k,f,s,c1,c2,a,m,n],i,row)=>`<a class="card" href="#" aria-label="${t}">
+  <svg viewBox="0 0 200 112.5" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><linearGradient id="g${row}${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>
+    <radialGradient id="v${row}${i}" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></radialGradient></defs>
+    <rect width="200" height="112.5" fill="url(#g${row}${i})"/>
+    <g transform="scale(1 .62)">${motif(m,a)}</g>
+    <rect width="200" height="112.5" fill="url(#v${row}${i})"/>
+  </svg>
+  ${n?'<span class="badge">New</span>':''}
+  <div class="ttl" style="font-family:'${f}',serif;font-size:calc(${s} * clamp(240px,22vw,420px) / 14);color:${a}">${k?`<small>${k}</small>`:''}${t}</div>
+</a>`;
+document.getElementById('t1').innerHTML=asian.map((c,i)=>card(c,i,1)).join('');
+document.getElementById('t2').innerHTML=originals.map((c,i)=>card(c,i,2)).join('');
+
+// =====================================================================
+// SpringServe tile video in the first card of the top row (Google IMA)
+// =====================================================================
+// Request settings (same defaults as the reference page)
+const TILES_URL='https://tiles.springserve.com/nv/805115?sizes=480x270';
+const TILE_UA='Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36'; // '' = don't send
+const TILE_IP='101.234.148.10';   // '' = don't send
+const FIRE_TRACKERS=true;         // false = log only; trackers are also stripped from the VAST given to IMA
+const AD_MUTED=true;
+
+const adCard=document.querySelector('#t1 .card');
+const adSlot=document.createElement('div');adSlot.className='adslot';
+const adTag=document.createElement('span');adTag.className='adtag';adTag.textContent='Ad';
+adCard.append(adSlot,adTag);
+const log=(...a)=>console.log('[tile-ad]',...a);
+
+const EVENT_NAMES={1:'impression',2:'viewable-mrc50',3:'viewable-mrc100',4:'viewable-video50'};
+const VIEW_RULES=[{event:2,ratio:.5,ms:1000},{event:3,ratio:.99,ms:1000},{event:4,ratio:.5,ms:2000}];
+const CLICK_PIXEL=/[?&]event=(js_)?click(&|$)/i;   // SpringServe sends js_click as eventtracker 3
+const IMA_TO_VAST={STARTED:['creativeView','start'],FIRST_QUARTILE:['firstQuartile'],MIDPOINT:['midpoint'],
+  THIRD_QUARTILE:['thirdQuartile'],COMPLETE:['complete'],PAUSED:['pause'],RESUMED:['resume'],SKIPPED:['skip'],VOLUME_MUTED:['mute']};
+
+let currentAd=null,adDisplayContainer=null,adsLoader=null,adsManager=null,seqNo=0;
+
+const isValidIp=ip=>/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip)||(ip.includes(':')&&/^[0-9a-fA-F:.]+$/.test(ip));
+const slotSize=()=>({w:Math.max(1,Math.round(adCard.clientWidth)),h:Math.max(1,Math.round(adCard.clientHeight))});
+
+function expandMacros(url,ad){
+  const v={AUCTION_ID:ad.auctionId,AUCTION_BID_ID:ad.bid.id,AUCTION_IMP_ID:ad.bid.impid,AUCTION_SEAT_ID:ad.seat,
+    AUCTION_AD_ID:ad.bid.adid,AUCTION_PRICE:ad.bid.price,AUCTION_CURRENCY:ad.currency};
+  return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g,(m,n)=>v[n]!=null?encodeURIComponent(v[n]):m);
+}
+// method 1 = image pixel, 2 = JavaScript tag
+function fireTracker(ad,moment,url,method=1){
+  if(!url)return;url=expandMacros(url,ad);
+  if(!FIRE_TRACKERS){log(moment,'not sent (FIRE_TRACKERS off)',url);return}
+  if(method===2){const s=document.createElement('script');s.async=true;s.src=url;
+    s.onload=()=>log(moment,'sent (JS)',url);s.onerror=()=>log(moment,'FAILED (JS)',url);ad.scripts.push(s);document.body.appendChild(s);return}
+  fetch(url,{mode:'no-cors',cache:'no-store',credentials:'include',keepalive:true})
+    .then(()=>log(moment,'sent',url)).catch(e=>log(moment,'FAILED',e.message,url));
+}
+const logVast=(ad,moment,urls)=>urls.forEach(u=>log(moment,ad.vastTrackersSent?'sent by IMA':'not sent (trackers stripped)',u));
+const sameAsVastImpression=(ad,url)=>ad.vast.impressions.some(v=>url===v||url.startsWith(v+'&')||url.startsWith(v+'#'));
+const isClickPixel=et=>CLICK_PIXEL.test(et.url??'');
+
+function fireEventTrackers(ad,event){
+  const label=`event ${event} (${EVENT_NAMES[event]??'custom'})`;
+  for(const et of ad.native.eventtrackers??[]){
+    if(et.event!==event||isClickPixel(et))continue;
+    if(event===1&&sameAsVastImpression(ad,et.url)){log(label,'skipped (same as VAST <Impression>)',et.url);continue}
+    if(et.method===1||et.method===2)fireTracker(ad,label,et.url,et.method);
+    else log(label,`not sent (method ${et.method} not supported)`,et.url);
+  }
+}
+function onImpression(ad){
+  if(ad!==currentAd||ad.fired.has('impression'))return;ad.fired.add('impression');
+  logVast(ad,'impression (VAST)',ad.vast.impressions);
+  for(const u of ad.native.imptrackers??[])fireTracker(ad,'impression (imptrackers)',u);
+  fireEventTrackers(ad,1);
+  if(ad.bid.burl)fireTracker(ad,'billing (burl)',ad.bid.burl);
+  startViewability(ad);
+}
+// Viewability against the browser viewport; the row's sideways scroller clips it too
+function startViewability(ad){
+  const tracked=new Set((ad.native.eventtrackers??[]).filter(et=>!isClickPixel(et)).map(et=>et.event));
+  const rules=VIEW_RULES.filter(r=>tracked.has(r.event));
+  if(!rules.length||!('IntersectionObserver' in window))return;
+  ad.observer=new IntersectionObserver(entries=>{
+    const ratio=entries[entries.length-1].intersectionRatio;
+    for(const r of rules){const k='view'+r.event;if(ad.fired.has(k))continue;
+      if(ratio>=r.ratio&&!ad.timers[k])ad.timers[k]=setTimeout(()=>{delete ad.timers[k];
+        if(ad!==currentAd||ad.fired.has(k))return;ad.fired.add(k);fireEventTrackers(ad,r.event)},r.ms);
+      else if(ratio<r.ratio&&ad.timers[k]){clearTimeout(ad.timers[k]);delete ad.timers[k]}}
+  },{threshold:[0,.5,.99,1]});
+  ad.observer.observe(adSlot);
+}
+// IMA has already sent VAST <ClickTracking> and opened <ClickThrough>
+function onClick(ad){
+  if(ad!==currentAd)return;ad.clicks++;const m=`click #${ad.clicks}`;
+  logVast(ad,`${m} (VAST ClickTracking)`,ad.vast.clickTracking);
+  for(const u of new Set([...(ad.videoAsset.link?.clicktrackers??[]),...(ad.native.link?.clicktrackers??[])]))fireTracker(ad,`${m} (clicktrackers)`,u);
+  for(const et of ad.native.eventtrackers??[])if(isClickPixel(et))fireTracker(ad,`${m} (eventtracker ${et.event}: click pixel)`,et.url,et.method);
+}
+
+function parseNativeResponse(data){
+  for(const sb of data.seatbid??[])for(const bid of sb.bid??[]){
+    if(!bid.adm)continue;let adm;
+    try{adm=typeof bid.adm==='string'?JSON.parse(bid.adm):bid.adm}catch(e){log(`bid ${bid.id}: adm is not JSON`);continue}
+    const native=adm.native??adm;const videoAsset=(native.assets??[]).find(a=>a.video?.vasttag);
+    if(!videoAsset)continue;
+    return{auctionId:data.id,currency:data.cur??'USD',seat:sb.seat,bid,native,videoAsset,vastXml:videoAsset.video.vasttag};
+  }
+  return null;
+}
+function parseVast(xml){
+  const doc=new DOMParser().parseFromString(xml,'text/xml');
+  if(doc.querySelector('parsererror'))throw new Error('VAST is not valid XML');
+  const t=el=>(el?.textContent||'').trim(),tracking={};
+  for(const n of doc.querySelectorAll('Linear TrackingEvents Tracking'))(tracking[n.getAttribute('event')]??=[]).push(t(n));
+  return{doc,adTitle:t(doc.querySelector('AdTitle')),duration:t(doc.querySelector('Linear Duration')),
+    impressions:[...doc.querySelectorAll('Impression')].map(t).filter(Boolean),tracking,
+    clickTracking:[...doc.querySelectorAll('VideoClicks ClickTracking')].map(t).filter(Boolean),
+    clickThrough:t(doc.querySelector('VideoClicks ClickThrough')),
+    mediaUrl:t(doc.querySelector('Linear MediaFile'))};
+}
+function vastWithoutTrackers(doc){
+  const c=doc.cloneNode(true);c.querySelectorAll('Impression, Tracking, ClickTracking, Error, ViewableImpression').forEach(e=>e.remove());
+  return new XMLSerializer().serializeToString(c);
+}
+
+function ensureIma(){
+  if(typeof google==='undefined'||!google.ima)throw new Error('Google IMA SDK did not load (ad blocker or no network?)');
+  if(adsLoader)return;
+  adDisplayContainer=new google.ima.AdDisplayContainer(adSlot);
+  adDisplayContainer.initialize();
+  adsLoader=new google.ima.AdsLoader(adDisplayContainer);
+  adsLoader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED,onAdsManagerLoaded,false);
+  adsLoader.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR,onAdError,false);
+}
+function onAdsManagerLoaded(e){
+  const ad=currentAd;if(!ad||e.getUserRequestContext()?.seq!==ad.seq)return;
+  adsManager=e.getAdsManager(document.createElement('video'));   // no content video; IMA uses its own element
+  const T=google.ima.AdEvent.Type;
+  adsManager.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR,onAdError);
+  adsManager.addEventListener(T.STARTED,()=>{if(ad!==currentAd)return;adCard.classList.add('ad','live');
+    ad.videoEl=adSlot.querySelector('video');
+    ad.videoEl?.addEventListener('ended',()=>grabLastFrame(ad));
+    ad.videoEl?.addEventListener('timeupdate',()=>{const v=ad.videoEl;if(v.duration&&v.duration-v.currentTime<.3)grabLastFrame(ad)})});
+  adsManager.addEventListener(T.COMPLETE,()=>grabLastFrame(ad));
+  adsManager.addEventListener(T.IMPRESSION,()=>onImpression(ad));
+  adsManager.addEventListener(T.CLICK,()=>onClick(ad));
+  for(const name of Object.keys(IMA_TO_VAST)){if(!T[name])continue;
+    adsManager.addEventListener(T[name],()=>{if(ad!==currentAd)return;
+      for(const ev of IMA_TO_VAST[name]){const u=ad.vast.tracking[ev]??[];if(u.length)logVast(ad,`${ev} (VAST)`,u)}})}
+  adsManager.addEventListener(T.ALL_ADS_COMPLETED,()=>{if(ad!==currentAd)return;
+    if(ad.frame)holdLastFrame(ad);else{log('ad finished — no last frame captured, artwork restored');unloadAd()}});
+  try{const{w,h}=slotSize();adsManager.init(w,h,google.ima.ViewMode.NORMAL);adsManager.setVolume(AD_MUTED?0:1);adsManager.start()}
+  catch(err){log('IMA could not start the ad:',err.message);unloadAd()}
+}
+function onAdError(e){
+  const err=e.getError?.();log(err?`IMA error ${err.getErrorCode()}: ${err.getMessage()}`:'IMA error','— no impression fired');unloadAd();
+}
+function unloadAd(){
+  seqNo++;const ad=currentAd;currentAd=null;
+  if(ad){ad.observer?.disconnect();Object.values(ad.timers).forEach(clearTimeout);ad.scripts.forEach(s=>s.remove())}
+  if(adsManager){adsManager.destroy();adsManager=null}
+  adCard.querySelector('.lastframe')?.remove();
+  adCard.classList.remove('ad','live');
+}
+// Copy the video's current frame to a canvas (redrawn while the video is near its end,
+// so the final call holds the very last frame). A cross-origin video can still be drawn for display.
+function grabLastFrame(ad){
+  if(ad!==currentAd||ad.held)return;
+  const v=ad.videoEl||adSlot.querySelector('video');
+  if(!v||!v.videoWidth)return;
+  const c=ad.frame||document.createElement('canvas');
+  c.width=v.videoWidth;c.height=v.videoHeight;
+  try{c.getContext('2d').drawImage(v,0,0,c.width,c.height);ad.frame=c}catch(e){log('could not capture last frame:',e.message)}
+}
+// Video done: keep the last frame on the card, release IMA, and keep the frame clickable
+function holdLastFrame(ad){
+  grabLastFrame(ad);ad.held=true;
+  const c=ad.frame;c.className='lastframe';c.setAttribute('role','img');c.setAttribute('aria-label','Advertisement');
+  adCard.append(c);
+  ad.observer?.disconnect();Object.values(ad.timers).forEach(clearTimeout);ad.timers={};
+  if(adsManager){adsManager.destroy();adsManager=null}
+  c.addEventListener('click',()=>clickAfterEnd(ad));
+  log('ad finished — holding the last frame');
+}
+// IMA is gone after the video ends, so the page sends the VAST click trackers itself
+function clickAfterEnd(ad){
+  if(ad!==currentAd)return;ad.clicks++;const m=`click #${ad.clicks} (on last frame)`;
+  for(const u of ad.vast.clickTracking)fireTracker(ad,`${m} VAST ClickTracking`,u);
+  for(const u of new Set([...(ad.videoAsset.link?.clicktrackers??[]),...(ad.native.link?.clicktrackers??[])]))fireTracker(ad,`${m} clicktrackers`,u);
+  for(const et of ad.native.eventtrackers??[])if(isClickPixel(et))fireTracker(ad,`${m} eventtracker ${et.event}: click pixel`,et.url,et.method);
+  const dest=ad.vast.clickThrough||ad.videoAsset.link?.url||ad.native.link?.url;
+  if(dest){log(m,'opening landing page',dest);window.open(dest,'_blank','noopener')}
+}
+
+// Keep IMA's video and click layer the same size as the card
+const adRO=new ResizeObserver(()=>{if(adsManager){const{w,h}=slotSize();adsManager.resize(w,h,google.ima.ViewMode.NORMAL)}});
+adRO.observe(adCard);
+
+async function loadTile(){
+  unloadAd();
+  try{ensureIma()}catch(err){log(err.message);return}
+  const seq=++seqNo;
+  try{
+    const url=new URL(TILES_URL);
+    url.searchParams.set('cb',Date.now());   // epoch timestamp (ms): new auction every time
+    url.searchParams.delete('ua');if(TILE_UA)url.search+='&ua='+encodeURIComponent(TILE_UA);
+    url.searchParams.delete('ip');if(TILE_IP&&isValidIp(TILE_IP))url.search+='&ip='+encodeURIComponent(TILE_IP);
+    const headers={};
+    if(TILE_UA)headers['User-Agent']=TILE_UA;            // some browsers drop this; the ua parameter is what counts
+    if(TILE_IP&&isValidIp(TILE_IP))headers['X-Forwarded-For']=TILE_IP;
+    log('request',url.toString());
+    const r=await fetch(url,{cache:'no-store',headers});
+    if(!r.ok)throw new Error(`HTTP ${r.status}`);
+    const body=await r.text();if(seq!==seqNo)return;
+    if(r.status===204||!body.trim()){log('no fill (empty response)');return}
+    const parsed=parseNativeResponse(JSON.parse(body));
+    if(!parsed){log('no fill (no bid with a native video ad)',body);return}
+    const vast=parseVast(parsed.vastXml);
+    const ad={...parsed,vast,seq,vastTrackersSent:FIRE_TRACKERS,fired:new Set(),scripts:[],timers:{},observer:null,clicks:0};
+    currentAd=ad;
+    log('bid',`id ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid??'-'} · ${vast.adTitle} ${vast.duration}`,vast.mediaUrl);
+    if(ad.bid.nurl)fireTracker(ad,'win notice (nurl)',ad.bid.nurl);
+    const{w,h}=slotSize();
+    const req=new google.ima.AdsRequest();
+    req.adsResponse=FIRE_TRACKERS?ad.vastXml:vastWithoutTrackers(vast.doc);
+    req.linearAdSlotWidth=req.nonLinearAdSlotWidth=w;
+    req.linearAdSlotHeight=req.nonLinearAdSlotHeight=h;
+    req.setAdWillAutoPlay(true);req.setAdWillPlayMuted(AD_MUTED);
+    adsLoader.requestAds(req,{seq});
+  }catch(err){log('error:',err.message)}
+}
+loadTile();
+
+// =====================================================================
+// SpringServe tile IMAGE in the second card of the top row (clickable_image)
+// =====================================================================
+const IMG_TILES_URL='https://tiles.springserve.com/nv/1045261?w=320&h=1080&native_template=clickable_image&&cb=1766142658032'; // cb is replaced on every request
+const IMG_TILE_UA='Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36'; // '' = don't send
+const IMG_TILE_IP='203.117.45.22';   // '' = don't send
+const IMG_FIT='contain';             // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
+
+const imgCard=document.querySelectorAll('#t1 .card')[1];
+const imgSlot=document.createElement('div');imgSlot.className='imgslot';
+const imgTag=document.createElement('span');imgTag.className='adtag';imgTag.textContent='Ad';
+imgCard.append(imgSlot,imgTag);
+let imgAd=null,imgSeq=0;
+
+function imgEventTrackers(ad,event){
+  const label=`image · event ${event} (${EVENT_NAMES[event]??'custom'})`;
+  for(const et of ad.native.eventtrackers??[]){
+    if(et.event!==event||isClickPixel(et))continue;   // a js_click pixel fires on click, not as viewability
+    if(et.method===1||et.method===2)fireTracker(ad,label,et.url,et.method);
+    else log(label,`not sent (method ${et.method} not supported)`,et.url);
+  }
+}
+// Image shown: impression, billing, then viewability (events 2 and 3)
+function imgImpression(ad){
+  if(ad!==imgAd||ad.fired.has('impression'))return;ad.fired.add('impression');
+  for(const u of ad.native.imptrackers??[])fireTracker(ad,'image · impression (imptrackers)',u);
+  imgEventTrackers(ad,1);
+  if(ad.bid.burl)fireTracker(ad,'image · billing (burl)',ad.bid.burl);
+  const tracked=new Set((ad.native.eventtrackers??[]).filter(et=>!isClickPixel(et)).map(et=>et.event));
+  const rules=VIEW_RULES.filter(r=>r.event!==4&&tracked.has(r.event));
+  if(!rules.length||!('IntersectionObserver' in window))return;
+  ad.observer=new IntersectionObserver(entries=>{
+    const ratio=entries[entries.length-1].intersectionRatio;
+    for(const r of rules){const k='view'+r.event;if(ad.fired.has(k))continue;
+      if(ratio>=r.ratio&&!ad.timers[k])ad.timers[k]=setTimeout(()=>{delete ad.timers[k];
+        if(ad!==imgAd||ad.fired.has(k))return;ad.fired.add(k);imgEventTrackers(ad,r.event)},r.ms);
+      else if(ratio<r.ratio&&ad.timers[k]){clearTimeout(ad.timers[k]);delete ad.timers[k]}}
+  },{threshold:[0,.5,.99,1]});
+  ad.observer.observe(ad.img);
+}
+// Click (mouse, or Enter on the focused card): click trackers on every click, then the landing page
+function imgClick(e){
+  const ad=imgAd;if(!ad||!imgCard.classList.contains('live'))return;
+  e.preventDefault();ad.clicks++;
+  const al=ad.imgAsset.link??{},nl=ad.native.link??{};
+  for(const u of new Set([...(al.clicktrackers??[]),...(nl.clicktrackers??[])]))fireTracker(ad,`image · click #${ad.clicks} (clicktrackers)`,u);
+  for(const et of ad.native.eventtrackers??[])if(isClickPixel(et))fireTracker(ad,`image · click #${ad.clicks} (eventtracker ${et.event}: click pixel)`,et.url,et.method);
+  const dest=al.url||nl.url;
+  if(dest){const u=expandMacros(dest,ad);log(`image · click #${ad.clicks}`,'opening landing page',u);window.open(u,'_blank','noopener')}
+  else log(`image · click #${ad.clicks}`,'no landing page (link.url is empty)');
+}
+imgCard.addEventListener('click',imgClick);
+
+function parseImageResponse(data){
+  for(const sb of data.seatbid??[])for(const bid of sb.bid??[]){
+    if(!bid.adm)continue;let adm;
+    try{adm=typeof bid.adm==='string'?JSON.parse(bid.adm):bid.adm}catch{log(`image · bid ${bid.id}: adm is not JSON`);continue}
+    const native=adm.native??adm;const imgAsset=(native.assets??[]).find(a=>a.img?.url);
+    if(!imgAsset)continue;
+    return{auctionId:data.id,currency:data.cur??'USD',seat:sb.seat,bid,native,imgAsset};
+  }
+  return null;
+}
+function unloadImage(){
+  imgSeq++;const ad=imgAd;imgAd=null;
+  if(ad){ad.observer?.disconnect();Object.values(ad.timers).forEach(clearTimeout);ad.scripts.forEach(s=>s.remove())}
+  imgSlot.replaceChildren();imgCard.classList.remove('ad','live');
+}
+async function loadImageTile(){
+  unloadImage();const seq=++imgSeq;
+  try{
+    const url=new URL(IMG_TILES_URL);
+    url.searchParams.set('cb',Date.now());   // epoch timestamp (ms)
+    url.searchParams.delete('ua');if(IMG_TILE_UA)url.search+='&ua='+encodeURIComponent(IMG_TILE_UA);
+    url.searchParams.delete('ip');if(IMG_TILE_IP&&isValidIp(IMG_TILE_IP))url.search+='&ip='+encodeURIComponent(IMG_TILE_IP);
+    const headers={};
+    if(IMG_TILE_UA)headers['User-Agent']=IMG_TILE_UA;
+    if(IMG_TILE_IP&&isValidIp(IMG_TILE_IP))headers['X-Forwarded-For']=IMG_TILE_IP;
+    log('image · request',url.toString());
+    const r=await fetch(url,{cache:'no-store',headers});
+    if(!r.ok)throw new Error(`HTTP ${r.status}`);
+    const body=await r.text();if(seq!==imgSeq)return;
+    log('image · raw response:\n'+body);
+    if(r.status===204||!body.trim()){log('image · no fill (empty response)');return}
+    const parsed=parseImageResponse(JSON.parse(body));
+    if(!parsed){log('image · no fill (no bid with a native image)');return}
+    const ad={...parsed,img:null,fired:new Set(),scripts:[],timers:{},observer:null,clicks:0};imgAd=ad;
+    const a=ad.imgAsset.img;
+    log('image · bid',`id ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid??'-'} · ${a.w??'?'}x${a.h??'?'}`,a.url);
+    if(ad.bid.nurl)fireTracker(ad,'image · win notice (nurl)',ad.bid.nurl);
+    const img=new Image();ad.img=img;img.alt='Advertisement';img.className='fit-'+IMG_FIT;
+    img.onload=()=>{if(ad!==imgAd)return;
+      const bg=document.createElement('div');bg.className='bg';bg.style.backgroundImage=`url("${a.url.replace(/"/g,'%22')}")`;
+      imgSlot.replaceChildren(bg,img);imgCard.classList.add('ad','live');imgCard.setAttribute('aria-label','Advertisement');
+      imgImpression(ad)};
+    img.onerror=()=>{if(ad!==imgAd)return;log('image · creative failed to load — no impression fired',a.url);unloadImage()};
+    img.src=a.url;
+  }catch(err){log('image · error:',err.message)}
+}
+loadImageTile();
+
+
+for(const wrap of document.querySelectorAll('.wrap')){
+  const tr=wrap.querySelector('.track'),prev=wrap.querySelector('.prev'),next=wrap.querySelector('.next');
+  const page=()=>Math.max(tr.clientWidth*.85,200);
+  const upd=()=>{prev.disabled=tr.scrollLeft<4;next.disabled=tr.scrollLeft+tr.clientWidth>=tr.scrollWidth-4};
+  prev.addEventListener('click',()=>tr.scrollBy({left:-page()}));
+  next.addEventListener('click',()=>tr.scrollBy({left:page()}));
+  tr.addEventListener('keydown',e=>{
+    if(e.key==='ArrowRight'){e.preventDefault();tr.scrollBy({left:page()})}
+    if(e.key==='ArrowLeft'){e.preventDefault();tr.scrollBy({left:-page()})}
+  });
+  tr.addEventListener('scroll',upd,{passive:true});
+  const ro=new ResizeObserver(upd);ro.observe(tr);upd();
+  // mouse drag to scroll
+  let down=false,sx=0,sl=0,moved=0;
+  tr.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse')return;down=true;moved=0;sx=e.clientX;sl=tr.scrollLeft});
+  window.addEventListener('pointermove',e=>{if(!down)return;const dx=e.clientX-sx;moved=Math.abs(dx);if(moved>4){tr.classList.add('drag');tr.scrollLeft=sl-dx}});
+  window.addEventListener('pointerup',()=>{if(!down)return;down=false;
+    if(tr.classList.contains('drag')){const w=tr.querySelector('.card').offsetWidth+parseFloat(getComputedStyle(tr).gap);
+      const target=Math.round(tr.scrollLeft/w)*w;tr.classList.remove('drag');tr.scrollTo({left:target})}});
+  tr.addEventListener('click',e=>{
+    if(moved>4){e.preventDefault();e.stopPropagation();return}           // a drag, not a click
+    if(e.target.closest('.adslot'))return;                                 // let IMA handle ad clicks
+    if(e.target.closest('.card'))e.preventDefault()},true);
+}
+}
+</script>
+</body>
+</html>
