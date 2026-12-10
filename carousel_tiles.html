@@ -12,7 +12,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Anton&family=Bebas+Neue&family=Cinzel:wght@700&family=Playfair+Display:ital,wght@0,700;1,700&family=Oswald:wght@600&family=Righteous&display=swap"
     rel="stylesheet">
-  <!-- Google IMA SDK: plays the SpringServe VAST video inside the first tile -->
+  <!-- Google IMA SDK: plays the SpringServe VAST videos in the first and third tiles -->
   <script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
   <style>
     /* VOICE: a late-night streaming app, calm and cinematic
@@ -386,23 +386,34 @@
       document.getElementById('t2').innerHTML = originals.map((c, i) => card(c, i, 2)).join('');
 
       // =====================================================================
-      // SpringServe tile video in the first card of the top row (Google IMA)
+      // SpringServe tiles in the top row
+      //   card 1: tile video (IMA)          — TILES_URL
+      //   card 2: tile image                — IMG_TILES_URL
+      //   card 3: tile video (IMA) ┐ one    — MM_TILES_URL (native_template=multimedia):
+      //   card 4: tile image       ┘ request  the bid's video asset plays in card 3,
+      //                                       its image asset shows in card 4
+      // Every request gets a fresh cb (epoch timestamp, ms).
       // =====================================================================
-      // Request settings (same defaults as the reference page)
       const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=1920&h=1080&sizes=1920x1080&native_template=clickable_video';
       // const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=960&h=540&sizes=960x540&native_template=clickable_video';
       // const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=480&h=270&sizes=480x270&native_template=clickable_video';
       const TILE_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36'; // '' = don't send
       const TILE_IP = '101.234.148.10';   // '' = don't send
-      const FIRE_TRACKERS = true;         // false = log only; trackers are also stripped from the VAST given to IMA
+
+      const IMG_TILES_URL = 'https://tiles.springserve.com/nvr/21133?w=300&h=250&sizes=300x250&native_template=clickable_image&content_keywords=clickimg'; // cb is appended on every request
+      const IMG_TILE_UA = TILE_UA;  // '' = don't send
+      const IMG_TILE_IP = TILE_IP;  // '' = don't send
+      const IMG_FIT = 'contain';    // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
+
+      const MM_TILES_URL = 'https://tiles.springserve.com/nv/1045366?vid_w=1920&vid_h=1080&img_w=300&img_h=250&native_template=multimedia'; // cb is appended on every request
+      const MM_TILE_UA = TILE_UA;   // '' = don't send
+      const MM_TILE_IP = TILE_IP;   // '' = don't send
+      const MM_IMG_FIT = 'contain'; // fit for the card 4 image
+
+      const FIRE_TRACKERS = true;   // false = log only; trackers are also stripped from the VAST given to IMA
       const AD_MUTED = true;
 
-      const adCard = document.querySelector('#t1 .card');
-      const adSlot = document.createElement('div'); adSlot.className = 'adslot';
-      const adTag = document.createElement('span'); adTag.className = 'adtag'; adTag.textContent = 'Ad';
-      adCard.append(adSlot, adTag);
       const log = (...a) => console.log('[tile-ad]', ...a);
-
       const EVENT_NAMES = { 1: 'impression', 2: 'viewable-mrc50', 3: 'viewable-mrc100', 4: 'viewable-video50' };
       const VIEW_RULES = [{ event: 2, ratio: .5, ms: 1000 }, { event: 3, ratio: .99, ms: 1000 }, { event: 4, ratio: .5, ms: 2000 }];
       const CLICK_PIXEL = /[?&]event=(js_)?click(&|$)/i;   // SpringServe sends js_click as eventtracker 3
@@ -411,83 +422,115 @@
         THIRD_QUARTILE: ['thirdQuartile'], COMPLETE: ['complete'], PAUSED: ['pause'], RESUMED: ['resume'], SKIPPED: ['skip'], VOLUME_MUTED: ['mute']
       };
 
-      let currentAd = null, adDisplayContainer = null, adsLoader = null, adsManager = null, seqNo = 0;
-
       const isValidIp = ip => /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip) || (ip.includes(':') && /^[0-9a-fA-F:.]+$/.test(ip));
-      const slotSize = () => ({ w: Math.max(1, Math.round(adCard.clientWidth)), h: Math.max(1, Math.round(adCard.clientHeight)) });
+      const isClickPixel = et => CLICK_PIXEL.test(et.url ?? '');
 
-      function expandMacros(url, ad) {
+      // ---------- trackers (shared by all tiles) ----------
+      // ctx = one bid: its trackers, and what has already fired for it. Cards 3 and 4 share one ctx:
+      // each card counts its own impression, while viewability and win/billing notices fire once per bid.
+      function expandMacros(url, ctx) {
         const v = {
-          AUCTION_ID: ad.auctionId, AUCTION_BID_ID: ad.bid.id, AUCTION_IMP_ID: ad.bid.impid, AUCTION_SEAT_ID: ad.seat,
-          AUCTION_AD_ID: ad.bid.adid, AUCTION_PRICE: ad.bid.price, AUCTION_CURRENCY: ad.currency
+          AUCTION_ID: ctx.auctionId, AUCTION_BID_ID: ctx.bid.id, AUCTION_IMP_ID: ctx.bid.impid, AUCTION_SEAT_ID: ctx.seat,
+          AUCTION_AD_ID: ctx.bid.adid, AUCTION_PRICE: ctx.bid.price, AUCTION_CURRENCY: ctx.currency
         };
         return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g, (m, n) => v[n] != null ? encodeURIComponent(v[n]) : m);
       }
       // method 1 = image pixel, 2 = JavaScript tag
-      function fireTracker(ad, moment, url, method = 1) {
-        if (!url) return; url = expandMacros(url, ad);
+      function fireTracker(ctx, moment, url, method = 1) {
+        if (!url) return; url = expandMacros(url, ctx);
         if (!FIRE_TRACKERS) { log(moment, 'not sent (FIRE_TRACKERS off)', url); return }
         if (method === 2) {
           const s = document.createElement('script'); s.async = true; s.src = url;
-          s.onload = () => log(moment, 'sent (JS)', url); s.onerror = () => log(moment, 'FAILED (JS)', url); ad.scripts.push(s); document.body.appendChild(s); return
+          s.onload = () => log(moment, 'sent (JS)', url); s.onerror = () => log(moment, 'FAILED (JS)', url); document.body.appendChild(s); return
         }
         fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'include', keepalive: true })
           .then(() => log(moment, 'sent', url)).catch(e => log(moment, 'FAILED', e.message, url));
       }
-      const logVast = (ad, moment, urls) => urls.forEach(u => log(moment, ad.vastTrackersSent ? 'sent by IMA' : 'not sent (trackers stripped)', u));
-      const sameAsVastImpression = (ad, url) => ad.vast.impressions.some(v => url === v || url.startsWith(v + '&') || url.startsWith(v + '#'));
-      const isClickPixel = et => CLICK_PIXEL.test(et.url ?? '');
+      const logVast = (moment, urls) => urls.forEach(u => log(moment, FIRE_TRACKERS ? 'sent by IMA' : 'not sent (trackers stripped)', u));
+      const sameAsVastImpression = (ctx, url) => ctx.vastImps.some(v => url === v || url.startsWith(v + '&') || url.startsWith(v + '#'));
 
-      function fireEventTrackers(ad, event) {
-        const label = `event ${event} (${EVENT_NAMES[event] ?? 'custom'})`;
-        for (const et of ad.native.eventtrackers ?? []) {
-          if (et.event !== event || isClickPixel(et)) continue;
-          if (event === 1 && sameAsVastImpression(ad, et.url)) { log(label, 'skipped (same as VAST <Impression>)', et.url); continue }
-          if (et.method === 1 || et.method === 2) fireTracker(ad, label, et.url, et.method);
+      function fireEventTrackers(ctx, event, who) {
+        const label = `${who} · event ${event} (${EVENT_NAMES[event] ?? 'custom'})`;
+        for (const et of ctx.native.eventtrackers ?? []) {
+          if (et.event !== event || isClickPixel(et)) continue;   // a js_click pixel fires on click, not as viewability
+          if (et.method === 1 || et.method === 2) fireTracker(ctx, label, et.url, et.method);
           else log(label, `not sent (method ${et.method} not supported)`, et.url);
         }
       }
-      function onImpression(ad) {
-        if (ad !== currentAd || ad.fired.has('impression')) return; ad.fired.add('impression');
-        logVast(ad, 'impression (VAST)', ad.vast.impressions);
-        for (const u of ad.native.imptrackers ?? []) fireTracker(ad, 'impression (imptrackers)', u);
-        fireEventTrackers(ad, 1);
-        if (ad.bid.burl) fireTracker(ad, 'billing (burl)', ad.bid.burl);
-        startViewability(ad);
+      // Impressions are counted per creative:
+      //   video shown → its VAST <Impression> (sent by IMA)
+      //   image shown → the native impression: imptrackers[] + eventtrackers event 1
+      // A bid with no image asset (card 1) has no image to carry the native impression, so the
+      // video sends it, skipping an event-1 URL that repeats the VAST <Impression>.
+      // burl (billing) is sent once per bid, by whichever creative shows first.
+      function fireNativeImpression(ctx, who, skipVastCopies) {
+        for (const u of ctx.native.imptrackers ?? []) fireTracker(ctx, `${who} · impression (imptrackers)`, u);
+        for (const et of ctx.native.eventtrackers ?? []) {
+          if (et.event !== 1 || isClickPixel(et)) continue;
+          if (skipVastCopies && sameAsVastImpression(ctx, et.url)) { log(`${who} · event 1 (impression)`, 'skipped (same as VAST <Impression>, sent by IMA)', et.url); continue }
+          if (et.method === 1 || et.method === 2) fireTracker(ctx, `${who} · event 1 (impression)`, et.url, et.method);
+          else log(`${who} · event 1 (impression)`, `not sent (method ${et.method} not supported)`, et.url);
+        }
       }
-      // Viewability against the browser viewport; the row's sideways scroller clips it too
-      function startViewability(ad) {
-        const tracked = new Set((ad.native.eventtrackers ?? []).filter(et => !isClickPixel(et)).map(et => et.event));
-        const rules = VIEW_RULES.filter(r => tracked.has(r.event));
-        if (!rules.length || !('IntersectionObserver' in window)) return;
-        ad.observer = new IntersectionObserver(entries => {
+      function fireBilling(ctx, who) {
+        if (ctx.fired.has('burl')) return; ctx.fired.add('burl');
+        if (ctx.bid.burl) fireTracker(ctx, `${who} · billing (burl)`, ctx.bid.burl);
+      }
+      function fireVideoImpression(ctx, vast, who) {
+        if (ctx.fired.has('videoImp')) return; ctx.fired.add('videoImp');
+        logVast(`${who} · impression (VAST)`, vast.impressions);
+        if (!ctx.hasImage) fireNativeImpression(ctx, who, true);
+        fireBilling(ctx, who);
+      }
+      function fireImageImpression(ctx, who) {
+        if (ctx.fired.has('imageImp')) return; ctx.fired.add('imageImp');
+        fireNativeImpression(ctx, who, false);
+        fireBilling(ctx, who);
+      }
+      // Viewability against the browser viewport (the row's sideways scroller clips it too)
+      function watchViewability(ctx, el, rules, who, alive) {
+        const tracked = new Set((ctx.native.eventtrackers ?? []).filter(et => !isClickPixel(et)).map(et => et.event));
+        const rs = rules.filter(r => tracked.has(r.event));
+        if (!rs.length || !('IntersectionObserver' in window)) return null;
+        const timers = {};
+        const obs = new IntersectionObserver(entries => {
           const ratio = entries[entries.length - 1].intersectionRatio;
-          for (const r of rules) {
-            const k = 'view' + r.event; if (ad.fired.has(k)) continue;
-            if (ratio >= r.ratio && !ad.timers[k]) ad.timers[k] = setTimeout(() => {
-              delete ad.timers[k];
-              if (ad !== currentAd || ad.fired.has(k)) return; ad.fired.add(k); fireEventTrackers(ad, r.event)
+          for (const r of rs) {
+            const k = 'view' + r.event; if (ctx.fired.has(k)) continue;
+            if (ratio >= r.ratio && !timers[k]) timers[k] = setTimeout(() => {
+              delete timers[k];
+              if (!alive() || ctx.fired.has(k)) return; ctx.fired.add(k); fireEventTrackers(ctx, r.event, who)
             }, r.ms);
-            else if (ratio < r.ratio && ad.timers[k]) { clearTimeout(ad.timers[k]); delete ad.timers[k] }
+            else if (ratio < r.ratio && timers[k]) { clearTimeout(timers[k]); delete timers[k] }
           }
         }, { threshold: [0, .5, .99, 1] });
-        ad.observer.observe(adSlot);
+        obs.observe(el);
+        return { stop() { obs.disconnect(); Object.values(timers).forEach(clearTimeout) } };
       }
-      // IMA has already sent VAST <ClickTracking> and opened <ClickThrough>
-      function onClick(ad) {
-        if (ad !== currentAd) return; ad.clicks++; const m = `click #${ad.clicks}`;
-        logVast(ad, `${m} (VAST ClickTracking)`, ad.vast.clickTracking);
-        for (const u of new Set([...(ad.videoAsset.link?.clicktrackers ?? []), ...(ad.native.link?.clicktrackers ?? [])])) fireTracker(ad, `${m} (clicktrackers)`, u);
-        for (const et of ad.native.eventtrackers ?? []) if (isClickPixel(et)) fireTracker(ad, `${m} (eventtracker ${et.event}: click pixel)`, et.url, et.method);
+      // Native click trackers (asset link + ad link) and the js_click pixel, on every click
+      function fireNativeClick(ctx, who, assetLink) {
+        ctx.clicks++; const m = `${who} · click #${ctx.clicks}`;
+        for (const u of new Set([...(assetLink?.clicktrackers ?? []), ...(ctx.native.link?.clicktrackers ?? [])])) fireTracker(ctx, `${m} (clicktrackers)`, u);
+        for (const et of ctx.native.eventtrackers ?? []) if (isClickPixel(et)) fireTracker(ctx, `${m} (eventtracker ${et.event}: click pixel)`, et.url, et.method);
+        return m;
       }
 
-      function parseNativeResponse(data) {
+      // ---------- response parsing ----------
+      // First bid whose native ad has a video asset (vasttag) and/or an image asset (img.url)
+      function parseBid(data) {
         for (const sb of data.seatbid ?? []) for (const bid of sb.bid ?? []) {
           if (!bid.adm) continue; let adm;
-          try { adm = typeof bid.adm === 'string' ? JSON.parse(bid.adm) : bid.adm } catch (e) { log(`bid ${bid.id}: adm is not JSON`); continue }
-          const native = adm.native ?? adm; const videoAsset = (native.assets ?? []).find(a => a.video?.vasttag);
-          if (!videoAsset) continue;
-          return { auctionId: data.id, currency: data.cur ?? 'USD', seat: sb.seat, bid, native, videoAsset, vastXml: videoAsset.video.vasttag };
+          try { adm = typeof bid.adm === 'string' ? JSON.parse(bid.adm) : bid.adm } catch { log(`bid ${bid.id}: adm is not JSON`); continue }
+          const native = adm.native ?? adm;
+          const videoAsset = (native.assets ?? []).find(a => a.video?.vasttag);
+          const imgAsset = (native.assets ?? []).find(a => a.img?.url);
+          if (!videoAsset && !imgAsset) continue;
+          return {
+            ctx: {
+              auctionId: data.id, currency: data.cur ?? 'USD', seat: sb.seat, bid, native,
+              fired: new Set(), vastImps: [], hasImage: !!imgAsset, clicks: 0
+            }, videoAsset, imgAsset
+          };
         }
         return null;
       }
@@ -509,229 +552,222 @@
         return new XMLSerializer().serializeToString(c);
       }
 
-      function ensureIma() {
-        if (typeof google === 'undefined' || !google.ima) throw new Error('Google IMA SDK did not load (ad blocker or no network?)');
-        if (adsLoader) return;
-        adDisplayContainer = new google.ima.AdDisplayContainer(adSlot);
-        adDisplayContainer.initialize();
-        adsLoader = new google.ima.AdsLoader(adDisplayContainer);
-        adsLoader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, onAdsManagerLoaded, false);
-        adsLoader.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onAdError, false);
-      }
-      function onAdsManagerLoaded(e) {
-        const ad = currentAd; if (!ad || e.getUserRequestContext()?.seq !== ad.seq) return;
-        adsManager = e.getAdsManager(document.createElement('video'));   // no content video; IMA uses its own element
-        const T = google.ima.AdEvent.Type;
-        adsManager.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onAdError);
-        adsManager.addEventListener(T.STARTED, () => {
-          if (ad !== currentAd) return; adCard.classList.add('ad', 'live');
-          ad.videoEl = adSlot.querySelector('video');
-          ad.videoEl?.addEventListener('ended', () => grabLastFrame(ad));
-          ad.videoEl?.addEventListener('timeupdate', () => { const v = ad.videoEl; if (v.duration && v.duration - v.currentTime < .3) grabLastFrame(ad) })
-        });
-        adsManager.addEventListener(T.COMPLETE, () => grabLastFrame(ad));
-        adsManager.addEventListener(T.IMPRESSION, () => onImpression(ad));
-        adsManager.addEventListener(T.CLICK, () => onClick(ad));
-        for (const name of Object.keys(IMA_TO_VAST)) {
-          if (!T[name]) continue;
-          adsManager.addEventListener(T[name], () => {
-            if (ad !== currentAd) return;
-            for (const ev of IMA_TO_VAST[name]) { const u = ad.vast.tracking[ev] ?? []; if (u.length) logVast(ad, `${ev} (VAST)`, u) }
-          })
+      // ---------- video tile: plays a VAST with IMA in a card, holds the last frame ----------
+      function makeVideoTile(card, who) {
+        const slot = document.createElement('div'); slot.className = 'adslot';
+        const tag = document.createElement('span'); tag.className = 'adtag'; tag.textContent = 'Ad';
+        card.append(slot, tag);
+        let adc = null, loader = null, mgr = null, cur = null, seq = 0;
+        const size = () => ({ w: Math.max(1, Math.round(card.clientWidth)), h: Math.max(1, Math.round(card.clientHeight)) });
+
+        function ensureIma() {
+          if (typeof google === 'undefined' || !google.ima) throw new Error('Google IMA SDK did not load (ad blocker or no network?)');
+          if (loader) return;
+          adc = new google.ima.AdDisplayContainer(slot);   // one container and loader per card
+          adc.initialize();
+          loader = new google.ima.AdsLoader(adc);
+          loader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, onLoaded, false);
+          loader.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onError, false);
         }
-        adsManager.addEventListener(T.ALL_ADS_COMPLETED, () => {
-          if (ad !== currentAd) return;
-          if (ad.frame) holdLastFrame(ad); else { log('ad finished — no last frame captured, artwork restored'); unloadAd() }
-        });
-        try { const { w, h } = slotSize(); adsManager.init(w, h, google.ima.ViewMode.NORMAL); adsManager.setVolume(AD_MUTED ? 0 : 1); adsManager.start() }
-        catch (err) { log('IMA could not start the ad:', err.message); unloadAd() }
-      }
-      function onAdError(e) {
-        const err = e.getError?.(); log(err ? `IMA error ${err.getErrorCode()}: ${err.getMessage()}` : 'IMA error', '— no impression fired'); unloadAd();
-      }
-      function unloadAd() {
-        seqNo++; const ad = currentAd; currentAd = null;
-        if (ad) { ad.observer?.disconnect(); Object.values(ad.timers).forEach(clearTimeout); ad.scripts.forEach(s => s.remove()) }
-        if (adsManager) { adsManager.destroy(); adsManager = null }
-        adCard.querySelector('.lastframe')?.remove();
-        adCard.classList.remove('ad', 'live');
-      }
-      // Copy the video's current frame to a canvas (redrawn while the video is near its end,
-      // so the final call holds the very last frame). A cross-origin video can still be drawn for display.
-      function grabLastFrame(ad) {
-        if (ad !== currentAd || ad.held) return;
-        const v = ad.videoEl || adSlot.querySelector('video');
-        if (!v || !v.videoWidth) return;
-        const c = ad.frame || document.createElement('canvas');
-        c.width = v.videoWidth; c.height = v.videoHeight;
-        try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); ad.frame = c } catch (e) { log('could not capture last frame:', e.message) }
-      }
-      // Video done: keep the last frame on the card, release IMA, and keep the frame clickable
-      function holdLastFrame(ad) {
-        grabLastFrame(ad); ad.held = true;
-        const c = ad.frame; c.className = 'lastframe'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Advertisement');
-        adCard.append(c);
-        ad.observer?.disconnect(); Object.values(ad.timers).forEach(clearTimeout); ad.timers = {};
-        if (adsManager) { adsManager.destroy(); adsManager = null }
-        c.addEventListener('click', () => clickAfterEnd(ad));
-        log('ad finished — holding the last frame');
-      }
-      // IMA is gone after the video ends, so the page sends the VAST click trackers itself
-      function clickAfterEnd(ad) {
-        if (ad !== currentAd) return; ad.clicks++; const m = `click #${ad.clicks} (on last frame)`;
-        for (const u of ad.vast.clickTracking) fireTracker(ad, `${m} VAST ClickTracking`, u);
-        for (const u of new Set([...(ad.videoAsset.link?.clicktrackers ?? []), ...(ad.native.link?.clicktrackers ?? [])])) fireTracker(ad, `${m} clicktrackers`, u);
-        for (const et of ad.native.eventtrackers ?? []) if (isClickPixel(et)) fireTracker(ad, `${m} eventtracker ${et.event}: click pixel`, et.url, et.method);
-        const dest = ad.vast.clickThrough || ad.videoAsset.link?.url || ad.native.link?.url;
-        if (dest) { log(m, 'opening landing page', dest); window.open(dest, '_blank', 'noopener') }
-      }
-
-      // Keep IMA's video and click layer the same size as the card
-      const adRO = new ResizeObserver(() => { if (adsManager) { const { w, h } = slotSize(); adsManager.resize(w, h, google.ima.ViewMode.NORMAL) } });
-      adRO.observe(adCard);
-
-      async function loadTile() {
-        unloadAd();
-        try { ensureIma() } catch (err) { log(err.message); return }
-        const seq = ++seqNo;
-        try {
-          const url = new URL(TILES_URL);
-          url.searchParams.set('cb', Date.now());   // epoch timestamp (ms): new auction every time
-          url.searchParams.delete('ua'); if (TILE_UA) url.search += '&ua=' + encodeURIComponent(TILE_UA);
-          url.searchParams.delete('ip'); if (TILE_IP && isValidIp(TILE_IP)) url.search += '&ip=' + encodeURIComponent(TILE_IP);
-          const headers = {};
-          if (TILE_UA) headers['User-Agent'] = TILE_UA;            // some browsers drop this; the ua parameter is what counts
-          if (TILE_IP && isValidIp(TILE_IP)) headers['X-Forwarded-For'] = TILE_IP;
-          log('request', url.toString());
-          const r = await fetch(url, { cache: 'no-store', headers });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const body = await r.text(); if (seq !== seqNo) return;
-          if (r.status === 204 || !body.trim()) { log('no fill (empty response)'); return }
-          const parsed = parseNativeResponse(JSON.parse(body));
-          if (!parsed) { log('no fill (no bid with a native video ad)', body); return }
-          const vast = parseVast(parsed.vastXml);
-          const ad = { ...parsed, vast, seq, vastTrackersSent: FIRE_TRACKERS, fired: new Set(), scripts: [], timers: {}, observer: null, clicks: 0 };
-          currentAd = ad;
-          log('bid', `id ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid ?? '-'} · ${vast.adTitle} ${vast.duration}`, vast.mediaUrl);
-          if (ad.bid.nurl) fireTracker(ad, 'win notice (nurl)', ad.bid.nurl);
-          const { w, h } = slotSize();
+        function play(ctx, videoAsset) {
+          unload();
+          const xml = videoAsset.video.vasttag;
+          let vast;
+          try { vast = parseVast(xml) } catch (e) { log(who, e.message); return }
+          ctx.vastImps = vast.impressions;
+          try { ensureIma() } catch (e) { log(who, e.message); return }
+          const s = ++seq;
+          cur = { ctx, videoAsset, vast, seq: s, view: null, frame: null, held: false, videoEl: null };
+          log(who, 'video', `${vast.adTitle} ${vast.duration}`, vast.mediaUrl);
+          const { w, h } = size();
           const req = new google.ima.AdsRequest();
-          req.adsResponse = FIRE_TRACKERS ? ad.vastXml : vastWithoutTrackers(vast.doc);
+          req.adsResponse = FIRE_TRACKERS ? xml : vastWithoutTrackers(vast.doc);
           req.linearAdSlotWidth = req.nonLinearAdSlotWidth = w;
           req.linearAdSlotHeight = req.nonLinearAdSlotHeight = h;
           req.setAdWillAutoPlay(true); req.setAdWillPlayMuted(AD_MUTED);
-          adsLoader.requestAds(req, { seq });
-        } catch (err) { log('error:', err.message) }
-      }
-      loadTile();
-
-      // =====================================================================
-      // SpringServe tile IMAGE in the second card of the top row (clickable_image)
-      // =====================================================================
-      const IMG_TILES_URL = 'https://tiles.springserve.com/nvr/21133?w=300&h=250&sizes=300x250&native_template=clickable_image&content_keywords=clickimg'; // cb is appended on every request
-      const IMG_TILE_UA = TILE_UA;  // '' = don't send
-      const IMG_TILE_IP = TILE_IP;  // '' = don't send
-      const IMG_FIT = 'contain';             // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
-
-      const imgCard = document.querySelectorAll('#t1 .card')[1];
-      const imgSlot = document.createElement('div'); imgSlot.className = 'imgslot';
-      const imgTag = document.createElement('span'); imgTag.className = 'adtag'; imgTag.textContent = 'Ad';
-      imgCard.append(imgSlot, imgTag);
-      let imgAd = null, imgSeq = 0;
-
-      function imgEventTrackers(ad, event) {
-        const label = `image · event ${event} (${EVENT_NAMES[event] ?? 'custom'})`;
-        for (const et of ad.native.eventtrackers ?? []) {
-          if (et.event !== event || isClickPixel(et)) continue;   // a js_click pixel fires on click, not as viewability
-          if (et.method === 1 || et.method === 2) fireTracker(ad, label, et.url, et.method);
-          else log(label, `not sent (method ${et.method} not supported)`, et.url);
+          loader.requestAds(req, { seq: s });
         }
-      }
-      // Image shown: impression, billing, then viewability (events 2 and 3)
-      function imgImpression(ad) {
-        if (ad !== imgAd || ad.fired.has('impression')) return; ad.fired.add('impression');
-        for (const u of ad.native.imptrackers ?? []) fireTracker(ad, 'image · impression (imptrackers)', u);
-        imgEventTrackers(ad, 1);
-        if (ad.bid.burl) fireTracker(ad, 'image · billing (burl)', ad.bid.burl);
-        const tracked = new Set((ad.native.eventtrackers ?? []).filter(et => !isClickPixel(et)).map(et => et.event));
-        const rules = VIEW_RULES.filter(r => r.event !== 4 && tracked.has(r.event));
-        if (!rules.length || !('IntersectionObserver' in window)) return;
-        ad.observer = new IntersectionObserver(entries => {
-          const ratio = entries[entries.length - 1].intersectionRatio;
-          for (const r of rules) {
-            const k = 'view' + r.event; if (ad.fired.has(k)) continue;
-            if (ratio >= r.ratio && !ad.timers[k]) ad.timers[k] = setTimeout(() => {
-              delete ad.timers[k];
-              if (ad !== imgAd || ad.fired.has(k)) return; ad.fired.add(k); imgEventTrackers(ad, r.event)
-            }, r.ms);
-            else if (ratio < r.ratio && ad.timers[k]) { clearTimeout(ad.timers[k]); delete ad.timers[k] }
+        function onLoaded(e) {
+          const a = cur; if (!a || e.getUserRequestContext()?.seq !== a.seq) return;
+          mgr = e.getAdsManager(document.createElement('video'));   // no content video; IMA uses its own element
+          const T = google.ima.AdEvent.Type;
+          mgr.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onError);
+          mgr.addEventListener(T.STARTED, () => {
+            if (a !== cur) return; card.classList.add('ad', 'live');
+            a.videoEl = slot.querySelector('video');
+            a.videoEl?.addEventListener('ended', () => grab(a));
+            a.videoEl?.addEventListener('timeupdate', () => { const v = a.videoEl; if (v.duration && v.duration - v.currentTime < .3) grab(a) });
+          });
+          mgr.addEventListener(T.COMPLETE, () => grab(a));
+          mgr.addEventListener(T.IMPRESSION, () => {
+            if (a !== cur) return;
+            fireVideoImpression(a.ctx, a.vast, who);
+            a.view = watchViewability(a.ctx, slot, VIEW_RULES, who, () => a === cur && !a.held);
+          });
+          // IMA has already sent VAST <ClickTracking> and opened <ClickThrough>
+          mgr.addEventListener(T.CLICK, () => {
+            if (a !== cur) return;
+            const m = fireNativeClick(a.ctx, who, a.videoAsset.link);
+            logVast(`${m} (VAST ClickTracking)`, a.vast.clickTracking);
+          });
+          for (const name of Object.keys(IMA_TO_VAST)) {
+            if (!T[name]) continue;
+            mgr.addEventListener(T[name], () => {
+              if (a !== cur) return;
+              for (const ev of IMA_TO_VAST[name]) { const u = a.vast.tracking[ev] ?? []; if (u.length) logVast(`${who} · ${ev} (VAST)`, u) }
+            });
           }
-        }, { threshold: [0, .5, .99, 1] });
-        ad.observer.observe(ad.img);
-      }
-      // Click (mouse, or Enter on the focused card): click trackers on every click, then the landing page
-      function imgClick(e) {
-        const ad = imgAd; if (!ad || !imgCard.classList.contains('live')) return;
-        e.preventDefault(); ad.clicks++;
-        const al = ad.imgAsset.link ?? {}, nl = ad.native.link ?? {};
-        for (const u of new Set([...(al.clicktrackers ?? []), ...(nl.clicktrackers ?? [])])) fireTracker(ad, `image · click #${ad.clicks} (clicktrackers)`, u);
-        for (const et of ad.native.eventtrackers ?? []) if (isClickPixel(et)) fireTracker(ad, `image · click #${ad.clicks} (eventtracker ${et.event}: click pixel)`, et.url, et.method);
-        const dest = al.url || nl.url;
-        if (dest) { const u = expandMacros(dest, ad); log(`image · click #${ad.clicks}`, 'opening landing page', u); window.open(u, '_blank', 'noopener') }
-        else log(`image · click #${ad.clicks}`, 'no landing page (link.url is empty)');
-      }
-      imgCard.addEventListener('click', imgClick);
-
-      function parseImageResponse(data) {
-        for (const sb of data.seatbid ?? []) for (const bid of sb.bid ?? []) {
-          if (!bid.adm) continue; let adm;
-          try { adm = typeof bid.adm === 'string' ? JSON.parse(bid.adm) : bid.adm } catch { log(`image · bid ${bid.id}: adm is not JSON`); continue }
-          const native = adm.native ?? adm; const imgAsset = (native.assets ?? []).find(a => a.img?.url);
-          if (!imgAsset) continue;
-          return { auctionId: data.id, currency: data.cur ?? 'USD', seat: sb.seat, bid, native, imgAsset };
+          mgr.addEventListener(T.ALL_ADS_COMPLETED, () => {
+            if (a !== cur) return;
+            if (a.frame) hold(a); else { log(who, 'ad finished — no last frame captured, artwork restored'); unload() }
+          });
+          try { const { w, h } = size(); mgr.init(w, h, google.ima.ViewMode.NORMAL); mgr.setVolume(AD_MUTED ? 0 : 1); mgr.start() }
+          catch (err) { log(who, 'IMA could not start the ad:', err.message); unload() }
         }
-        return null;
+        function onError(e) {
+          const err = e.getError?.();
+          log(who, err ? `IMA error ${err.getErrorCode()}: ${err.getMessage()}` : 'IMA error', '— no impression from this video');
+          unload();
+        }
+        // Copy the current frame to a canvas while the video is near its end, so the last call holds the last frame
+        function grab(a) {
+          if (a !== cur || a.held) return;
+          const v = a.videoEl || slot.querySelector('video');
+          if (!v || !v.videoWidth) return;
+          const c = a.frame || document.createElement('canvas');
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); a.frame = c } catch (err) { log(who, 'could not capture last frame:', err.message) }
+        }
+        // Video done: keep the last frame on the card, release IMA, keep the frame clickable
+        function hold(a) {
+          grab(a); a.held = true;
+          const c = a.frame; c.className = 'lastframe'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Advertisement');
+          card.append(c);
+          a.view?.stop();
+          if (mgr) { mgr.destroy(); mgr = null }
+          c.addEventListener('click', () => {
+            if (a !== cur) return;
+            const m = fireNativeClick(a.ctx, who, a.videoAsset.link) + ' on last frame';
+            for (const u of a.vast.clickTracking) fireTracker(a.ctx, `${m} (VAST ClickTracking)`, u);   // IMA is gone, so the page sends these
+            const dest = a.vast.clickThrough || a.videoAsset.link?.url || a.ctx.native.link?.url;
+            if (dest) { log(m, 'opening landing page', dest); window.open(dest, '_blank', 'noopener') }
+          });
+          log(who, 'ad finished — holding the last frame');
+        }
+        function unload() {
+          seq++; const a = cur; cur = null;
+          a?.view?.stop();
+          if (mgr) { mgr.destroy(); mgr = null }
+          card.querySelector('.lastframe')?.remove();
+          card.classList.remove('ad', 'live');
+        }
+        // Keep IMA's video and click layer the same size as the card
+        const ro = new ResizeObserver(() => { if (mgr) { const { w, h } = size(); mgr.resize(w, h, google.ima.ViewMode.NORMAL) } });
+        ro.observe(card);
+        return { play, unload };
       }
-      function unloadImage() {
-        imgSeq++; const ad = imgAd; imgAd = null;
-        if (ad) { ad.observer?.disconnect(); Object.values(ad.timers).forEach(clearTimeout); ad.scripts.forEach(s => s.remove()) }
-        imgSlot.replaceChildren(); imgCard.classList.remove('ad', 'live');
-      }
-      async function loadImageTile() {
-        unloadImage(); const seq = ++imgSeq;
-        try {
-          const url = new URL(IMG_TILES_URL);
-          url.searchParams.set('cb', Date.now());   // epoch timestamp (ms)
-          url.searchParams.delete('ua'); if (IMG_TILE_UA) url.search += '&ua=' + encodeURIComponent(IMG_TILE_UA);
-          url.searchParams.delete('ip'); if (IMG_TILE_IP && isValidIp(IMG_TILE_IP)) url.search += '&ip=' + encodeURIComponent(IMG_TILE_IP);
-          const headers = {};
-          if (IMG_TILE_UA) headers['User-Agent'] = IMG_TILE_UA;
-          if (IMG_TILE_IP && isValidIp(IMG_TILE_IP)) headers['X-Forwarded-For'] = IMG_TILE_IP;
-          log('image · request', url.toString());
-          const r = await fetch(url, { cache: 'no-store', headers });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const body = await r.text(); if (seq !== imgSeq) return;
-          log('image · raw response:\n' + body);
-          if (r.status === 204 || !body.trim()) { log('image · no fill (empty response)'); return }
-          const parsed = parseImageResponse(JSON.parse(body));
-          if (!parsed) { log('image · no fill (no bid with a native image)'); return }
-          const ad = { ...parsed, img: null, fired: new Set(), scripts: [], timers: {}, observer: null, clicks: 0 }; imgAd = ad;
-          const a = ad.imgAsset.img;
-          log('image · bid', `id ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid ?? '-'} · ${a.w ?? '?'}x${a.h ?? '?'}`, a.url);
-          if (ad.bid.nurl) fireTracker(ad, 'image · win notice (nurl)', ad.bid.nurl);
-          const img = new Image(); ad.img = img; img.alt = 'Advertisement'; img.className = 'fit-' + IMG_FIT;
-          img.onload = () => {
-            if (ad !== imgAd) return;
-            const bg = document.createElement('div'); bg.className = 'bg'; bg.style.backgroundImage = `url("${a.url.replace(/"/g, '%22')}")`;
-            imgSlot.replaceChildren(bg, img); imgCard.classList.add('ad', 'live'); imgCard.setAttribute('aria-label', 'Advertisement');
-            imgImpression(ad)
-          };
-          img.onerror = () => { if (ad !== imgAd) return; log('image · creative failed to load — no impression fired', a.url); unloadImage() };
-          img.src = a.url;
-        } catch (err) { log('image · error:', err.message) }
-      }
-      loadImageTile();
 
+      // ---------- image tile: shows a native image asset in a card ----------
+      function makeImageTile(card, who, fit) {
+        const slot = document.createElement('div'); slot.className = 'imgslot';
+        const tag = document.createElement('span'); tag.className = 'adtag'; tag.textContent = 'Ad';
+        card.append(slot, tag);
+        let cur = null;
+        // Click (mouse, or Enter on the focused card): click trackers on every click, then the landing page
+        card.addEventListener('click', e => {
+          const a = cur; if (!a || !card.classList.contains('live')) return;
+          e.preventDefault();
+          const al = a.imgAsset.link ?? {};
+          const m = fireNativeClick(a.ctx, who, al);
+          const dest = al.url || a.ctx.native.link?.url;   // an asset-level link overrides the ad's link
+          if (dest) { const u = expandMacros(dest, a.ctx); log(m, 'opening landing page', u); window.open(u, '_blank', 'noopener') }
+          else log(m, 'no landing page (link.url is empty)');
+        });
+        function show(ctx, imgAsset) {
+          unload();
+          const a = { ctx, imgAsset, view: null }; cur = a;
+          const i = imgAsset.img;
+          log(who, 'image', `${i.w ?? '?'}x${i.h ?? '?'}`, i.url);
+          const img = new Image(); img.alt = 'Advertisement'; img.className = 'fit-' + fit;
+          img.onload = () => {
+            if (a !== cur) return;
+            const bg = document.createElement('div'); bg.className = 'bg'; bg.style.backgroundImage = `url("${i.url.replace(/"/g, '%22')}")`;
+            slot.replaceChildren(bg, img); card.classList.add('ad', 'live'); card.setAttribute('aria-label', 'Advertisement');
+            fireImageImpression(ctx, who);
+            a.view = watchViewability(ctx, img, VIEW_RULES.filter(r => r.event !== 4), who, () => a === cur);
+          };
+          img.onerror = () => { if (a !== cur) return; log(who, 'image failed to load — no impression from this image', i.url); unload() };
+          img.src = i.url;
+        }
+        function unload() {
+          const a = cur; cur = null;
+          a?.view?.stop();
+          slot.replaceChildren(); card.classList.remove('ad', 'live');
+        }
+        return { show, unload };
+      }
+
+      // ---------- requests ----------
+      async function requestTiles(base, ua, ip, who) {
+        const url = new URL(base);
+        url.searchParams.set('cb', Date.now());   // epoch timestamp (ms): new auction every time
+        url.searchParams.delete('ua'); if (ua) url.search += '&ua=' + encodeURIComponent(ua);
+        url.searchParams.delete('ip'); if (ip && isValidIp(ip)) url.search += '&ip=' + encodeURIComponent(ip);
+        const headers = {};
+        if (ua) headers['User-Agent'] = ua;            // some browsers drop this; the ua parameter is what counts
+        if (ip && isValidIp(ip)) headers['X-Forwarded-For'] = ip;
+        log(who, 'request', url.toString());
+        const r = await fetch(url, { cache: 'no-store', headers });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const body = await r.text();
+        log(who, 'raw response:\n' + body);
+        if (r.status === 204 || !body.trim()) { log(who, 'no fill (empty response)'); return null }
+        return JSON.parse(body);
+      }
+      function startBid(who, ctx) {
+        log(who, 'bid', `id ${ctx.bid.id} · ${ctx.bid.price} ${ctx.currency} · crid ${ctx.bid.crid ?? '-'}`);
+        if (ctx.bid.nurl) fireTracker(ctx, `${who} · win notice (nurl)`, ctx.bid.nurl);
+      }
+
+      const topCards = document.querySelectorAll('#t1 .card');
+      const tile1 = makeVideoTile(topCards[0], 'card 1 video');
+      const tile2 = makeImageTile(topCards[1], 'card 2 image', IMG_FIT);
+      const tile3 = makeVideoTile(topCards[2], 'card 3 video');
+      const tile4 = makeImageTile(topCards[3], 'card 4 image', MM_IMG_FIT);
+
+      async function loadCard1() {
+        const who = 'card 1 video';
+        try {
+          const data = await requestTiles(TILES_URL, TILE_UA, TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p?.videoAsset) { log(who, 'no fill (no bid with a native video)'); return }
+          startBid(who, p.ctx); tile1.play(p.ctx, p.videoAsset);
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      async function loadCard2() {
+        const who = 'card 2 image';
+        try {
+          const data = await requestTiles(IMG_TILES_URL, IMG_TILE_UA, IMG_TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p?.imgAsset) { log(who, 'no fill (no bid with a native image)'); return }
+          startBid(who, p.ctx); tile2.show(p.ctx, p.imgAsset);
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      // One multimedia request: video asset → card 3 (IMA), image asset → card 4
+      async function loadCards3and4() {
+        const who = 'cards 3+4 multimedia';
+        try {
+          const data = await requestTiles(MM_TILES_URL, MM_TILE_UA, MM_TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p) { log(who, 'no fill (no bid with a native video or image)'); return }
+          startBid(who, p.ctx);
+          if (p.videoAsset) tile3.play(p.ctx, p.videoAsset); else log('card 3 video', 'no video asset in this bid');
+          if (p.imgAsset) tile4.show(p.ctx, p.imgAsset); else log('card 4 image', 'no image asset in this bid');
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      loadCard1();
+      loadCard2();
+      loadCards3and4();
 
       for (const wrap of document.querySelectorAll('.wrap')) {
         const tr = wrap.querySelector('.track'), prev = wrap.querySelector('.prev'), next = wrap.querySelector('.next');
