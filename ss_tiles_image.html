@@ -101,6 +101,42 @@
             outline-offset: -4px;
         }
 
+        /* "Click for sound": the browser blocked the background video's sound at launch */
+        #bgSoundBtn {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border: 0;
+            border-radius: 18px;
+            background: rgba(0, 0, 0, 0.75);
+            color: #fff;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            animation: bgSoundPulse 1.6s ease-in-out infinite;
+        }
+
+        #bgSoundBtn[hidden] {
+            display: none;
+        }
+
+        #bgSoundBtn svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+
+        @keyframes bgSoundPulse {
+            50% {
+                box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.25);
+            }
+        }
+
         /* Tracker log under the player */
         #trackerLogBar,
         #trackerLogWrap {
@@ -186,9 +222,15 @@
             <div id="content">
                 <div class="position-absolute top-0 start-0 w-100 h-100">
                     <!-- Source is set from the Video URL field on page load -->
-                    <video id="contentElement" width="1024" height="576" controls autoplay loop muted
+                    <video id="contentElement" width="1024" height="576" controls loop
                         playsinline></video>
                 </div>
+
+                <!-- Shown only when the browser blocked sound at launch -->
+                <button id="bgSoundBtn" type="button" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>
+                    Click for sound
+                </button>
 
                 <div class="position-absolute" id="adContainer">
                     <div id="nativeAdContainer"></div>
@@ -326,7 +368,67 @@
                 console.error(`Could not load video (code ${err.code ?? "n/a"}): ${src}`, err);
                 return;
             }
-            video.play().catch(err => console.warn(`Autoplay blocked: ${err.message}`));
+            await startBackgroundWithSound();
+        }
+
+        // ---------------------------------------------------------------------
+        // Background video starts with sound
+        //
+        // Browsers usually refuse to autoplay with sound before the viewer has clicked or
+        // pressed a key on the page. So: try with sound; if that is refused, play muted, show
+        // "Click for sound", and turn the sound on at the first click or key press on the page.
+        // The tile image has no sound, so the background keeps its sound while the tile shows.
+        // ---------------------------------------------------------------------
+        let startingBackground = false;   // true while trying to start: its pauses are not the viewer's
+
+        async function startBackgroundWithSound() {
+            startingBackground = true;
+            try {
+                video.muted = false;
+                await video.play();
+                console.log("Background video playing with sound");
+            } catch (err) {
+                if (err.name !== "NotAllowedError") {
+                    console.warn(`Background video could not start: ${err.message}`);
+                    return;
+                }
+                video.muted = true;
+                armBackgroundUnmute();
+                try {
+                    await video.play();
+                    console.warn("Browser blocked autoplay with sound: background video playing muted; " +
+                        "sound turns on at the first click or key press on the page");
+                } catch (err2) {
+                    console.warn(`Autoplay blocked: ${err2.message} — press play to start`);
+                }
+            } finally {
+                startingBackground = false;
+            }
+        }
+
+        // "Click for sound" button on the TV, shown only while the sound is blocked
+        const bgSoundBtn = document.getElementById("bgSoundBtn");
+        bgSoundBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            // If even muted autoplay was refused, this click also starts the video
+            if (video.paused && !currentAd) video.play().catch(err => console.warn(err.message));
+        });
+
+        let unmuteArmed = false;
+        function armBackgroundUnmute() {
+            if (unmuteArmed) return;
+            unmuteArmed = true;
+            bgSoundBtn.hidden = false;
+            const unmute = () => {
+                document.removeEventListener("pointerdown", unmute, true);
+                document.removeEventListener("keydown", unmute, true);
+                unmuteArmed = false;
+                bgSoundBtn.hidden = true;
+                video.muted = false;
+                console.log("Background video sound turned on");
+            };
+            document.addEventListener("pointerdown", unmute, true);
+            document.addEventListener("keydown", unmute, true);
         }
 
         loadVideoBtn.addEventListener("click", loadVideo);
@@ -343,9 +445,10 @@
             if (err) console.error(`Video error (code ${err.code}): could not play ${video.currentSrc || video.src}`);
         });
 
-        // When video is paused → click Get Tiles
+        // When video is paused (by the viewer) → click Get Tiles
         video.addEventListener("pause", () => {
-            if (!video.ended) getTilesBtn.click();
+            if (startingBackground) return;
+            if (!video.ended && !video.error) getTilesBtn.click();
         });
 
         // When playback resumes → click Clear Tiles
