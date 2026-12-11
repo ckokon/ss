@@ -101,10 +101,99 @@
             z-index: 10;
         }
 
+        /* z-index 0 makes IMA's ad UI its own layer, so the control bar can sit above it */
         #videoAdContainer {
             position: relative;
             width: 100%;
             height: 100%;
+            z-index: 0;
+        }
+
+        /* Player controls for the tile video: play/pause, progress, mute, volume.
+           Lives in #videoTile (not in IMA's container), so clicking it never counts as an ad click.
+           Still under the tile image (z 20), which keeps the highest priority. */
+        #adControls {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            height: 30px;
+            padding: 0 8px;
+            color: #fff;
+            font-size: 12px;
+            background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        #adControls[hidden] {
+            display: none;
+        }
+
+        /* Shown on hover, keyboard focus, for a few seconds after start/changes, and while paused */
+        #videoTile:hover #adControls,
+        #adControls:focus-within,
+        #adControls.show,
+        #adControls.paused {
+            opacity: 1;
+        }
+
+        #adControls button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: #fff;
+            cursor: pointer;
+        }
+
+        #adControls button:focus-visible,
+        #adVolume:focus-visible {
+            outline: 2px solid #0d6efd;
+        }
+
+        #adControls svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+
+        #adProgress {
+            flex: 1;
+            height: 4px;
+            min-width: 30px;
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        #adProgressFill {
+            width: 0;
+            height: 100%;
+            background: #ffcc00;
+        }
+
+        #adTime {
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #adVolume {
+            width: 70px;
+            accent-color: #fff;
+            cursor: pointer;
+        }
+
+        /* Small tile: drop the time and the slider, keep play/pause and mute */
+        #adControls.compact #adTime,
+        #adControls.compact #adVolume {
+            display: none;
         }
 
         /* Optional caption from the native ad's data asset */
@@ -251,13 +340,22 @@
             <div id="content">
                 <!-- Lowest priority: background video -->
                 <div id="contentLayer">
-                    <video id="contentElement" width="1024" height="576" controls autoplay loop muted
+                    <video id="contentElement" width="1024" height="576" controls loop
                         playsinline></video>
                 </div>
 
                 <!-- Medium priority: tile video -->
                 <div id="videoTile">
                     <div id="videoAdContainer"></div>
+                    <!-- Tile video player controls -->
+                    <div id="adControls" hidden>
+                        <button id="adPlayPause" type="button" title="Pause" aria-label="Pause"></button>
+                        <div id="adProgress"><div id="adProgressFill"></div></div>
+                        <span id="adTime">0:00 / 0:00</span>
+                        <button id="adMuteBtn" type="button" title="Unmute" aria-label="Unmute"></button>
+                        <input type="range" id="adVolume" min="0" max="1" step="0.05" value="0"
+                            aria-label="Ad volume">
+                    </div>
                 </div>
 
                 <!-- Highest priority: tile image -->
@@ -273,7 +371,7 @@
                 <label class="form-check-label" for="fire-trackers">Fire trackers (off = log only, nothing sent)</label>
             </div>
             <div class="form-check form-switch m-0">
-                <input class="form-check-input" type="checkbox" id="ad-muted" checked>
+                <input class="form-check-input" type="checkbox" id="ad-muted">
                 <label class="form-check-label" for="ad-muted">Mute ad</label>
             </div>
             <button class="btn btn-outline-secondary btn-sm ms-auto" id="clear_log" type="button">Clear log</button>
@@ -401,7 +499,7 @@
                 console.error(`Could not load video (code ${err.code ?? "n/a"}): ${src}`, err);
                 return;
             }
-            video.play().catch(err => console.warn(`Autoplay blocked: ${err.message}`));
+            await startBackgroundWithSound();
         }
 
         loadVideoBtn.addEventListener("click", loadVideo);
@@ -418,8 +516,62 @@
             if (err) console.error(`Video error (code ${err.code}): could not play ${video.currentSrc || video.src}`);
         });
 
-        // Background video paused → load the multimedia tile
+        // ---------------------------------------------------------------------
+        // Background video starts with sound
+        //
+        // Browsers usually refuse to autoplay with sound before the viewer has clicked or
+        // pressed a key on the page. So: try with sound; if that is refused, play muted and
+        // turn the sound on at the viewer's first click or key press anywhere on the page.
+        // ---------------------------------------------------------------------
+        let startingBackground = false;   // true while trying to start: its pauses are not the viewer's
+
+        async function startBackgroundWithSound() {
+            startingBackground = true;
+            try {
+                video.muted = false;
+                await video.play();
+                console.log("Background video playing with sound");
+            } catch (err) {
+                if (err.name !== "NotAllowedError") {
+                    console.warn(`Background video could not start: ${err.message}`);
+                    return;
+                }
+                video.muted = true;
+                armBackgroundUnmute();
+                try {
+                    await video.play();
+                    console.warn("Browser blocked autoplay with sound: background video playing muted; " +
+                        "sound turns on at the first click or key press on the page");
+                } catch (err2) {
+                    console.warn(`Autoplay blocked: ${err2.message} — press play to start`);
+                }
+            } finally {
+                startingBackground = false;
+            }
+        }
+
+        let unmuteArmed = false;
+        function armBackgroundUnmute() {
+            if (unmuteArmed) return;
+            unmuteArmed = true;
+            const unmute = () => {
+                document.removeEventListener("pointerdown", unmute, true);
+                document.removeEventListener("keydown", unmute, true);
+                unmuteArmed = false;
+                if (bgMutedByAd) {
+                    bgWasMuted = false;     // a tile video is playing: unmute when it is gone
+                } else {
+                    video.muted = false;
+                }
+                console.log("Background video sound turned on");
+            };
+            document.addEventListener("pointerdown", unmute, true);
+            document.addEventListener("keydown", unmute, true);
+        }
+
+        // Background video paused (by the viewer) → load the multimedia tile
         video.addEventListener("pause", () => {
+            if (startingBackground) return;
             if (!video.ended && !video.error) getTilesBtn.click();
         });
 
@@ -498,6 +650,7 @@
             videoTile.style.height = h + "px";
             const caption = document.getElementById("adCaption");
             if (caption) caption.style.fontSize = Math.max(8, 24 * scale * TV_TO_PLAYER) + "px";
+            document.getElementById("adControls").classList.toggle("compact", w < 300);
             if (adsManager) adsManager.resize(w, h, google.ima.ViewMode.NORMAL);
         }
 
@@ -1028,7 +1181,7 @@
             adsRequest.nonLinearAdSlotWidth = w;
             adsRequest.nonLinearAdSlotHeight = h;
             adsRequest.setAdWillAutoPlay(true);
-            adsRequest.setAdWillPlayMuted(adMutedToggle.checked);
+            adsRequest.setAdWillPlayMuted(adVolume === 0);
             adsLoader.requestAds(adsRequest, { seq: ad.seq });
         }
 
@@ -1040,12 +1193,42 @@
             const T = google.ima.AdEvent.Type;
 
             adsManager.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onAdError);
-            adsManager.addEventListener(T.STARTED, () => {
+            adsManager.addEventListener(T.STARTED, (ev) => {
                 if (ad !== currentAd) return;
                 videoTile.style.visibility = "visible";
                 ad.videoShown = true;
+                muteBackgroundForAd();
+                showAdControls(ev.getAd?.());
                 startViewability(ad);
             });
+            adsManager.addEventListener(T.PAUSED, () => {
+                if (ad !== currentAd) return;
+                adIsPaused = true;      // also when IMA pauses on an ad click
+                renderPlayUi();
+            });
+            adsManager.addEventListener(T.RESUMED, () => {
+                if (ad !== currentAd) return;
+                adIsPaused = false;
+                renderPlayUi();
+                flashControls();
+            });
+            // Volume changed (by the bar, the switch, or IMA itself): keep the UI in step,
+            // and log the VAST unmute trackers IMA sends when going from silent to audible
+            let prevVolume = adVolume;
+            const onVolume = () => {
+                if (ad !== currentAd || !adsManager) return;
+                const v = adsManager.getVolume();
+                if (prevVolume === 0 && v > 0) {
+                    const urls = ad.vast.tracking.unmute ?? [];
+                    if (urls.length) logVastTrackers(ad, "unmute (VAST)", urls);
+                }
+                prevVolume = v;
+                adVolume = v;
+                if (v > 0) lastAudible = v;
+                renderVolumeUi();
+            };
+            adsManager.addEventListener(T.VOLUME_CHANGED, onVolume);
+            adsManager.addEventListener(T.VOLUME_MUTED, onVolume);
             adsManager.addEventListener(T.IMPRESSION, () => {
                 if (ad !== currentAd) return;
                 ad.fired.add("vastImpression");
@@ -1079,7 +1262,7 @@
             try {
                 const { w, h } = videoPlayerSize();
                 adsManager.init(w, h, google.ima.ViewMode.NORMAL);
-                adsManager.setVolume(adMutedToggle.checked ? 0 : 1);
+                adsManager.setVolume(adVolume);
                 adsManager.start();
             } catch (err) {
                 videoFailed(ad, `IMA could not start the video: ${err.message}`);
@@ -1092,6 +1275,29 @@
             if (!ad || (ctx && ctx.seq !== ad.seq)) return;   // error from an old request
             const err = e.getError?.();
             const msg = err ? `IMA error ${err.getErrorCode()}: ${err.getMessage()}` : "IMA error";
+
+            // The browser would not start the video with sound (no click on the page yet):
+            // play it once more muted; the viewer can unmute it from the bar
+            const AUTOPLAY_DISALLOWED = google.ima.AdError?.ErrorCode?.AUTOPLAY_DISALLOWED ?? 1205;
+            if (err?.getErrorCode() === AUTOPLAY_DISALLOWED && adVolume > 0 && !ad.autoplayRetried
+                && !ad.fired.has("vastImpression")) {
+                ad.autoplayRetried = true;
+                logTracker("render", ad.vast.mediaUrl,
+                    "browser blocked autoplay with sound — playing the tile video muted (unmute from the bar)");
+                if (adsManager) {
+                    adsManager.destroy();
+                    adsManager = null;
+                }
+                setAdVolume(0);
+                try {
+                    playVideo(ad);
+                    return;
+                } catch (retryErr) {
+                    videoFailed(ad, retryErr.message);
+                    return;
+                }
+            }
+
             console.error(msg, err);
             videoFailed(ad, msg);
         }
@@ -1112,6 +1318,8 @@
 
         function removeVideoTile(ad) {
             if (ad) ad.videoShown = false;
+            hideAdControls();
+            restoreBackgroundAudio();
             if (adsManager) {
                 adsManager.destroy();
                 adsManager = null;
@@ -1120,10 +1328,159 @@
             document.getElementById("adCaption")?.remove();
         }
 
-        // Mute toggle applies to the ad that is playing too
-        adMutedToggle.addEventListener("change", () => {
-            if (adsManager) adsManager.setVolume(adMutedToggle.checked ? 0 : 1);
+        // ---------------------------------------------------------------------
+        // Tile video player controls (overlay on the video tile)
+        //
+        // IMA plays the ad in its own <video> with no browser controls, so the page draws its
+        // own bar and drives IMA through the ads manager: pause() / resume() / setVolume().
+        // The bar and the "Mute ad" switch under the TV stay in step.
+        // ---------------------------------------------------------------------
+        const adControls = document.getElementById("adControls");
+        const adPlayPauseBtn = document.getElementById("adPlayPause");
+        const adMuteBtn = document.getElementById("adMuteBtn");
+        const adVolumeSlider = document.getElementById("adVolume");
+        const adProgressFill = document.getElementById("adProgressFill");
+        const adTimeLabel = document.getElementById("adTime");
+
+        const ICONS = {
+            play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+            pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+            volume: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>',
+            muted: '<svg viewBox="0 0 24 24"><path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zM19 12c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12a9 9 0 0 0-7-8.77v2.06A7 7 0 0 1 19 12zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>'
+        };
+
+        let adVolume = 0;           // volume the ad is at now (0–1)
+        let lastAudible = 1;        // volume to go back to on unmute
+        let adIsPaused = false;
+        let progressTimer = null;
+        let showTimer = null;
+        let currentImaAd = null;    // google.ima.Ad of the playing video (for its duration)
+
+        const fmtTime = (s) => {
+            s = Math.max(0, Math.round(s || 0));
+            return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+        };
+
+        // Show the bar for a few seconds (it also shows on hover and while paused)
+        function flashControls() {
+            adControls.classList.add("show");
+            clearTimeout(showTimer);
+            showTimer = setTimeout(() => adControls.classList.remove("show"), 3000);
+        }
+
+        function renderVolumeUi() {
+            const muted = adVolume === 0;
+            adMuteBtn.innerHTML = muted ? ICONS.muted : ICONS.volume;
+            adMuteBtn.title = adMuteBtn.ariaLabel = muted ? "Unmute" : "Mute";
+            adVolumeSlider.value = adVolume;
+            adMutedToggle.checked = muted;
+        }
+
+        function renderPlayUi() {
+            adPlayPauseBtn.innerHTML = adIsPaused ? ICONS.play : ICONS.pause;
+            adPlayPauseBtn.title = adPlayPauseBtn.ariaLabel = adIsPaused ? "Play" : "Pause";
+            adControls.classList.toggle("paused", adIsPaused);
+        }
+
+        function renderProgress() {
+            if (!adsManager) return;
+            const remaining = adsManager.getRemainingTime();
+            const duration = currentImaAd?.getDuration?.() ?? -1;
+            if (duration > 0 && remaining >= 0) {
+                const played = Math.min(duration, duration - remaining);
+                adProgressFill.style.width = (played / duration * 100) + "%";
+                adTimeLabel.textContent = `${fmtTime(played)} / ${fmtTime(duration)}`;
+            } else if (remaining >= 0) {
+                adTimeLabel.textContent = `-${fmtTime(remaining)}`;
+            }
+        }
+
+        // Set the ad volume (0–1) from any control; the page remembers it for the next ad
+        function setAdVolume(v) {
+            v = Math.min(1, Math.max(0, Number(v) || 0));
+            adVolume = v;
+            if (v > 0) lastAudible = v;
+            if (adsManager) adsManager.setVolume(v);
+            renderVolumeUi();
+        }
+
+        // ---------------------------------------------------------------------
+        // Background video audio while the tile video plays
+        //
+        // The tile video starts → the background video is muted.
+        // The tile video finishes, fails or is unloaded → its sound goes back to how it was
+        // before the ad (unmuted if it was playing with sound). If the viewer changes the
+        // background's mute themselves during the ad, their choice is kept.
+        // ---------------------------------------------------------------------
+        let bgMutedByAd = false;    // true while the page is holding the background muted
+        let bgWasMuted = false;     // background's mute state just before the ad
+
+        function muteBackgroundForAd() {
+            if (bgMutedByAd) return;
+            bgWasMuted = video.muted;
+            bgMutedByAd = true;
+            video.muted = true;
+            if (!bgWasMuted) console.log("Background video muted: tile video is playing");
+        }
+
+        function restoreBackgroundAudio() {
+            if (!bgMutedByAd) return;
+            bgMutedByAd = false;
+            if (!video.muted) return;   // viewer already unmuted it during the ad
+            video.muted = bgWasMuted;
+            if (!bgWasMuted) console.log("Background video unmuted: tile video is gone");
+        }
+
+        // Video started: show the bar and start the progress clock
+        function showAdControls(imaAd) {
+            currentImaAd = imaAd ?? null;
+            adIsPaused = false;
+            renderPlayUi();
+            renderVolumeUi();
+            renderProgress();
+            adControls.hidden = false;
+            flashControls();
+            clearInterval(progressTimer);
+            progressTimer = setInterval(renderProgress, 250);
+        }
+
+        function hideAdControls() {
+            clearInterval(progressTimer);
+            clearTimeout(showTimer);
+            progressTimer = null;
+            currentImaAd = null;
+            adControls.hidden = true;
+            adControls.classList.remove("show", "paused");
+            adProgressFill.style.width = "0";
+            adTimeLabel.textContent = "0:00 / 0:00";
+        }
+
+        // Clicks on the bar are the bar's own, never an ad click
+        adControls.addEventListener("click", (e) => e.stopPropagation());
+
+        adPlayPauseBtn.addEventListener("click", () => {
+            if (!adsManager) return;
+            if (adIsPaused) adsManager.resume(); else adsManager.pause();
+            // the PAUSED / RESUMED events update the icon
         });
+
+        adMuteBtn.addEventListener("click", () => {
+            setAdVolume(adVolume === 0 ? lastAudible : 0);
+            flashControls();
+        });
+
+        adVolumeSlider.addEventListener("input", () => {
+            setAdVolume(adVolumeSlider.value);
+            flashControls();
+        });
+
+        // "Mute ad" switch under the TV: same volume as the bar
+        adMutedToggle.addEventListener("change", () => setAdVolume(adMutedToggle.checked ? 0 : lastAudible));
+
+        // Start from the switch's setting
+        adVolume = adMutedToggle.checked ? 0 : lastAudible;
+        renderVolumeUi();
+        renderPlayUi();
 
         // ---------------------------------------------------------------------
         // Load / unload
