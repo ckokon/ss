@@ -264,6 +264,105 @@
       display: block
     }
 
+    /* Video controls: shown while the mouse is over a playing video tile (or a control has keyboard focus) */
+    .vctl {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 4;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 18px 10px 8px;
+      background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .8));
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none
+    }
+
+    .card.ad.live .vctl {
+      display: flex
+    }
+
+    .card.ad.live:hover .vctl,
+    .card.ad.live .vctl:focus-within {
+      opacity: 1;
+      pointer-events: auto
+    }
+
+    @media (hover:none) {
+      .card.ad.live .vctl {
+        opacity: 1;
+        pointer-events: auto
+      }
+    }
+
+    .card.held .vctl {
+      display: none !important
+    }
+
+    .vctl button {
+      flex: none;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, .14);
+      color: #fff;
+      cursor: pointer;
+      padding: 0
+    }
+
+    .vctl button:hover {
+      background: rgba(255, 255, 255, .28)
+    }
+
+    .vctl button:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 1px
+    }
+
+    .vctl svg {
+      position: static;
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+      z-index: auto
+    }
+
+    .vbar {
+      flex: 1;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, .3);
+      overflow: hidden
+    }
+
+    .vbar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: #fff
+    }
+
+    .vtime {
+      flex: none;
+      min-width: 34px;
+      text-align: right;
+      font: 600 12px/1 Outfit, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #fff
+    }
+
+    /* On video tiles the "Ad" label moves to the top so it clears the controls */
+    .adtag.top {
+      top: 8px;
+      bottom: auto
+    }
+
     .imgslot {
       position: absolute;
       inset: 0;
@@ -301,7 +400,7 @@
   </style>
   <main>
     <section class="row" aria-labelledby="r1">
-      <h2 id="r1">SpringServe Tiles</h2>
+      <h2 id="r1">Asian Spotlight</h2>
       <div class="wrap">
         <button class="nav prev" aria-label="Scroll Asian Spotlight left">‹</button>
         <div class="track" id="t1" tabindex="0" aria-label="Asian Spotlight titles"></div>
@@ -555,9 +654,48 @@
       // ---------- video tile: plays a VAST with IMA in a card, holds the last frame ----------
       function makeVideoTile(card, who) {
         const slot = document.createElement('div'); slot.className = 'adslot';
-        const tag = document.createElement('span'); tag.className = 'adtag'; tag.textContent = 'Ad';
-        card.append(slot, tag);
+        const tag = document.createElement('span'); tag.className = 'adtag top'; tag.textContent = 'Ad';
+        const ICON = {
+          play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+          pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+          muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
+          sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>'
+        };
+        const ctl = document.createElement('div'); ctl.className = 'vctl';
+        ctl.innerHTML = '<button type="button" class="vplay"></button><button type="button" class="vmute"></button>' +
+          '<div class="vbar" aria-hidden="true"><i></i></div><span class="vtime" aria-label="Time left"></span>';
+        const playBtn = ctl.querySelector('.vplay'), muteBtn = ctl.querySelector('.vmute');
+        const barFill = ctl.querySelector('.vbar i'), timeEl = ctl.querySelector('.vtime');
+        card.append(slot, tag, ctl);
         let adc = null, loader = null, mgr = null, cur = null, seq = 0;
+        let muted = AD_MUTED, paused = false, ticker = 0;
+
+        const fmt = sec => { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') };
+        function drawControls() {
+          playBtn.innerHTML = paused ? ICON.play : ICON.pause;
+          playBtn.setAttribute('aria-label', paused ? 'Play ad' : 'Pause ad');
+          muteBtn.innerHTML = muted ? ICON.muted : ICON.sound;
+          muteBtn.setAttribute('aria-label', muted ? 'Unmute ad' : 'Mute ad');
+          muteBtn.setAttribute('aria-pressed', String(muted));
+        }
+        function tick() {
+          const a = cur; if (!a || !mgr) return;
+          const rem = mgr.getRemainingTime(), dur = a.duration || 0;
+          if (rem >= 0) timeEl.textContent = fmt(rem);
+          if (dur > 0 && rem >= 0) barFill.style.width = Math.min(100, (1 - rem / dur) * 100) + '%';
+        }
+        const stopTicker = () => { clearInterval(ticker); ticker = 0 };
+        // Buttons: stop the click reaching the card (and IMA's click-through layer under it)
+        playBtn.addEventListener('click', e => {
+          e.preventDefault(); e.stopPropagation(); if (!mgr) return;
+          paused = !paused; paused ? mgr.pause() : mgr.resume(); drawControls();
+        });
+        muteBtn.addEventListener('click', e => {
+          e.preventDefault(); e.stopPropagation(); if (!mgr) return;
+          muted = !muted; mgr.setVolume(muted ? 0 : 1); drawControls();
+          log(who, muted ? 'muted by viewer' : 'unmuted by viewer');
+        });
+        drawControls();
         const size = () => ({ w: Math.max(1, Math.round(card.clientWidth)), h: Math.max(1, Math.round(card.clientHeight)) });
 
         function ensureIma() {
@@ -577,7 +715,8 @@
           ctx.vastImps = vast.impressions;
           try { ensureIma() } catch (e) { log(who, e.message); return }
           const s = ++seq;
-          cur = { ctx, videoAsset, vast, seq: s, view: null, frame: null, held: false, videoEl: null };
+          cur = { ctx, videoAsset, vast, seq: s, view: null, frame: null, held: false, videoEl: null, duration: 0 };
+          muted = AD_MUTED; paused = false; drawControls(); timeEl.textContent = ''; barFill.style.width = '0';
           log(who, 'video', `${vast.adTitle} ${vast.duration}`, vast.mediaUrl);
           const { w, h } = size();
           const req = new google.ima.AdsRequest();
@@ -592,8 +731,11 @@
           mgr = e.getAdsManager(document.createElement('video'));   // no content video; IMA uses its own element
           const T = google.ima.AdEvent.Type;
           mgr.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onError);
-          mgr.addEventListener(T.STARTED, () => {
+          mgr.addEventListener(T.STARTED, ev => {
             if (a !== cur) return; card.classList.add('ad', 'live');
+            a.duration = ev.getAd?.()?.getDuration?.() || 0;
+            paused = false; drawControls(); tick();
+            stopTicker(); ticker = setInterval(tick, 250);
             a.videoEl = slot.querySelector('video');
             a.videoEl?.addEventListener('ended', () => grab(a));
             a.videoEl?.addEventListener('timeupdate', () => { const v = a.videoEl; if (v.duration && v.duration - v.currentTime < .3) grab(a) });
@@ -610,6 +752,11 @@
             const m = fireNativeClick(a.ctx, who, a.videoAsset.link);
             logVast(`${m} (VAST ClickTracking)`, a.vast.clickTracking);
           });
+          mgr.addEventListener(T.PAUSED, () => { if (a === cur) { paused = true; drawControls() } });
+          mgr.addEventListener(T.RESUMED, () => { if (a === cur) { paused = false; drawControls() } });
+          if (T.VOLUME_CHANGED) mgr.addEventListener(T.VOLUME_CHANGED, () => {
+            if (a !== cur || muted) return; const u = a.vast.tracking.unmute ?? []; if (u.length) logVast(`${who} · unmute (VAST)`, u)
+          });
           for (const name of Object.keys(IMA_TO_VAST)) {
             if (!T[name]) continue;
             mgr.addEventListener(T[name], () => {
@@ -621,7 +768,7 @@
             if (a !== cur) return;
             if (a.frame) hold(a); else { log(who, 'ad finished — no last frame captured, artwork restored'); unload() }
           });
-          try { const { w, h } = size(); mgr.init(w, h, google.ima.ViewMode.NORMAL); mgr.setVolume(AD_MUTED ? 0 : 1); mgr.start() }
+          try { const { w, h } = size(); mgr.init(w, h, google.ima.ViewMode.NORMAL); mgr.setVolume(muted ? 0 : 1); mgr.start() }
           catch (err) { log(who, 'IMA could not start the ad:', err.message); unload() }
         }
         function onError(e) {
@@ -640,7 +787,7 @@
         }
         // Video done: keep the last frame on the card, release IMA, keep the frame clickable
         function hold(a) {
-          grab(a); a.held = true;
+          grab(a); a.held = true; stopTicker(); card.classList.add('held');
           const c = a.frame; c.className = 'lastframe'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Advertisement');
           card.append(c);
           a.view?.stop();
@@ -656,10 +803,10 @@
         }
         function unload() {
           seq++; const a = cur; cur = null;
-          a?.view?.stop();
+          a?.view?.stop(); stopTicker();
           if (mgr) { mgr.destroy(); mgr = null }
           card.querySelector('.lastframe')?.remove();
-          card.classList.remove('ad', 'live');
+          card.classList.remove('ad', 'live', 'held');
         }
         // Keep IMA's video and click layer the same size as the card
         const ro = new ResizeObserver(() => { if (mgr) { const { w, h } = size(); mgr.resize(w, h, google.ima.ViewMode.NORMAL) } });
