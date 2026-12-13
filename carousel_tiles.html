@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="ss_32x32.png">
   <title>Carousel Tiles</title>
   <meta name="claude:search"
-    content="A dark streaming-service home screen with two titled rows of show cards, Asian Spotlight and Original & Exclusive. Each row is a horizontal carousel you can scroll by trackpad, drag, arrow buttons or keyboard. Looks like a TV streaming app browse page with poster tiles.">
+    content="A dark streaming-service home screen with three titled rows of show cards, Asian Spotlight, Original & Exclusive and Trending Now. Each row is a horizontal carousel you can scroll by trackpad, drag, arrow buttons or keyboard. Looks like a TV streaming app browse page with poster tiles.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link
     href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Anton&family=Bebas+Neue&family=Cinzel:wght@700&family=Playfair+Display:ital,wght@0,700;1,700&family=Oswald:wght@600&family=Righteous&display=swap"
@@ -400,7 +400,7 @@
   </style>
   <main>
     <section class="row" aria-labelledby="r1">
-      <h2 id="r1">Asian Spotlight</h2>
+      <h2 id="r1">Trending Now</h2>
       <div class="wrap">
         <button class="nav prev" aria-label="Scroll Asian Spotlight left">‹</button>
         <div class="track" id="t1" tabindex="0" aria-label="Asian Spotlight titles"></div>
@@ -413,6 +413,14 @@
         <button class="nav prev" aria-label="Scroll Original and Exclusive left">‹</button>
         <div class="track" id="t2" tabindex="0" aria-label="Original and Exclusive titles"></div>
         <button class="nav next" aria-label="Scroll Original and Exclusive right">›</button>
+      </div>
+    </section>
+    <section class="row" aria-labelledby="r3">
+      <h2 id="r3">In The Spotlight</h2>
+      <div class="wrap">
+        <button class="nav prev" aria-label="Scroll Trending Now left">‹</button>
+        <div class="track" id="t3" tabindex="0" aria-label="Trending Now titles"></div>
+        <button class="nav next" aria-label="Scroll Trending Now right">›</button>
       </div>
     </section>
     <p class="note">Show titles and artwork are placeholders. Scroll with trackpad, drag, the edge arrows or ← → keys.
@@ -449,6 +457,20 @@
         ['Halcyon', '', 'Cinzel', 2.2, '#0b1b2e', '#4b78a8', '#ffffff', 'moon'],
         ['Small Town Secrets', '', 'Playfair Display', 1.6, '#22301f', '#6b8a4f', '#f5f0d0', 'house']
       ];
+      const trending = [
+        ['Northern Lights', 'A TRUE STORY', 'Cinzel', 1.7, '#06222e', '#1f6b5c', '#9fffd8', 'waves'],
+        ['Breakpoint', '', 'Anton', 2.5, '#1a1a1a', '#5b5b5b', '#ff4d4d', 'figure', 1],
+        ['The Last Orchard', '', 'Playfair Display', 1.7, '#2e1a0e', '#8a5a2b', '#ffe2b0', 'house'],
+        ['Velocity', 'SEASON 2', 'Bebas Neue', 2.6, '#0b0f24', '#2b3f9e', '#7fd1ff', 'rails'],
+        ['Salt & Stone', '', 'Oswald', 1.9, '#2a2f33', '#7d8a90', '#f2f2f2', 'mesa'],
+        ['Midnight Kitchen', '', 'Righteous', 1.7, '#1d0b14', '#7a1f3d', '#ffc36b', 'lanterns'],
+        ['Red Harbour', '', 'Anton', 2.2, '#3a0606', '#a3241a', '#ffd5c2', 'city', 1],
+        ['Starlight Academy', '', 'Cinzel', 1.5, '#0d0b2e', '#4a3a9e', '#fff2a8', 'moon'],
+        ['Ghost Signal', 'ORIGINAL', 'Oswald', 1.9, '#041418', '#12585c', '#5cf2d6', 'planet'],
+        ['The Long Con', '', 'Playfair Display', 1.9, '#1a1408', '#5c4a1e', '#f3d27a', 'cards'],
+        ['Thunder Road', '', 'Bebas Neue', 2.4, '#1c1c26', '#5a4a7a', '#ffe066', 'bolt'],
+        ['Paper Moon Café', '', 'Righteous', 1.6, '#f0e6da', '#d8c2aa', '#5a2f2f', 'cranes']
+      ];
       const motif = (m, a) => {
         const o = `fill="${a}"`;
         switch (m) {
@@ -483,6 +505,7 @@
 </a>`;
       document.getElementById('t1').innerHTML = asian.map((c, i) => card(c, i, 1)).join('');
       document.getElementById('t2').innerHTML = originals.map((c, i) => card(c, i, 2)).join('');
+      document.getElementById('t3').innerHTML = trending.map((c, i) => card(c, i, 3)).join('');
 
       // =====================================================================
       // SpringServe tiles in the top row
