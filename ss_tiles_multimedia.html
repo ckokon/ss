@@ -299,7 +299,7 @@
         <div class="input-group mt-1">
             <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
             <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
-                value="https://tiles.springserve.com/nv/1038927?img_w=970&amp;img_h=250&amp;vid_w=1920&amp;vid_h=1080&amp;native_template=multimedia">
+                value="https://tiles.springserve.com/nvr/158383?img_w=970&amp;img_h=250&amp;vid_w=1920&amp;vid_h=1080&amp;native_template=multimedia">
             <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
             <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
         </div>
@@ -351,8 +351,7 @@
             <div id="content">
                 <!-- Lowest priority: background video -->
                 <div id="contentLayer">
-                    <video id="contentElement" width="1024" height="576" controls loop
-                        playsinline></video>
+                    <video id="contentElement" width="1024" height="576" controls loop playsinline></video>
                 </div>
 
                 <!-- Medium priority: tile video -->
@@ -361,11 +360,12 @@
                     <!-- Tile video player controls -->
                     <div id="adControls" hidden>
                         <button id="adPlayPause" type="button" title="Pause" aria-label="Pause"></button>
-                        <div id="adProgress"><div id="adProgressFill"></div></div>
+                        <div id="adProgress">
+                            <div id="adProgressFill"></div>
+                        </div>
                         <span id="adTime">0:00 / 0:00</span>
                         <button id="adMuteBtn" type="button" title="Unmute" aria-label="Unmute"></button>
-                        <input type="range" id="adVolume" min="0" max="1" step="0.05" value="0"
-                            aria-label="Ad volume">
+                        <input type="range" id="adVolume" min="0" max="1" step="0.05" value="0" aria-label="Ad volume">
                     </div>
                 </div>
 
