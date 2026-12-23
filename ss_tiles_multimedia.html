@@ -73,6 +73,7 @@
              z 0   background (content) video   — lowest priority
              z 10  tile video (VAST via IMA)    — medium priority
              z 20  tile image                   — highest priority
+             z 30  scrolling text, if the ad has any (not clickable)
            --------------------------------------------------------------- */
 
         /* Background video fills the window; object-fit keeps the 16:9 picture */
@@ -196,18 +197,28 @@
             display: none;
         }
 
-        /* Optional caption from the native ad's data asset */
-        #adCaption {
+        /* Scrolling text from the native ad's data asset (top layer; clicks pass through) */
+        #adTicker {
             position: absolute;
             top: 0;
             left: 0;
             right: 0;
-            text-align: center;
-            color: #fff;
+            height: 32px;
+            overflow: hidden;
             background: rgba(0, 0, 0, 0.7);
-            padding: 2px 0;
             pointer-events: none;
-            z-index: 1000;
+            z-index: 30;
+        }
+
+        #adTicker span {
+            position: absolute;
+            left: 0;
+            top: 0;
+            line-height: 32px;
+            font-size: 20px;
+            color: #fff;
+            white-space: nowrap;
+            will-change: transform;
         }
 
         /* Tile image. Laid out in 1920x1080 TV pixels; JS scales it into the player with transform */
@@ -288,7 +299,7 @@
         <div class="input-group mt-1">
             <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
             <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
-                value="https://tiles.springserve.com/nvr/158383?img_w=970&amp;img_h=250&amp;vid_w=1920&amp;vid_h=1080&amp;native_template=multimedia">
+                value="https://tiles.springserve.com/nv/1038927?img_w=970&amp;img_h=250&amp;vid_w=1920&amp;vid_h=1080&amp;native_template=multimedia">
             <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
             <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
         </div>
@@ -643,13 +654,11 @@
 
         function applyVideoTile() {
             const { x, y } = readCtl(tiles.video.ctl);
-            const { w, h, scale } = videoPlayerSize();
+            const { w, h } = videoPlayerSize();
             videoTile.style.left = (x * TV_TO_PLAYER) + "px";
             videoTile.style.top = (y * TV_TO_PLAYER) + "px";
             videoTile.style.width = w + "px";
             videoTile.style.height = h + "px";
-            const caption = document.getElementById("adCaption");
-            if (caption) caption.style.fontSize = Math.max(8, 24 * scale * TV_TO_PLAYER) + "px";
             document.getElementById("adControls").classList.toggle("compact", w < 300);
             if (adsManager) adsManager.resize(w, h, google.ima.ViewMode.NORMAL);
         }
@@ -906,6 +915,7 @@
         function onImpression(ad, source) {
             if (ad !== currentAd || ad.fired.has("impression")) return;
             ad.fired.add("impression");
+            startTicker(ad.tickerText);
             logTracker("impression", "", `first creative on screen: ${source}`);
             for (const url of ad.native.imptrackers ?? []) fireNativeImpression(ad, "impression (imptrackers)", url);
             fireEventTrackers(ad, 1);
@@ -1056,7 +1066,7 @@
                         imgAsset,
                         videoAsset,
                         vastXml: videoAsset ? String(videoAsset.video.vasttag).trim() : "",
-                        caption: assets.find(a => a.data?.value)?.data.value ?? ""
+                        tickerText: assets.map(a => String(a.data?.value ?? "").trim()).find(Boolean) ?? ""
                     };
                 }
             }
@@ -1100,6 +1110,32 @@
             copy.querySelectorAll("Impression, Tracking, ClickTracking, Error, ViewableImpression")
                 .forEach(el => el.remove());
             return new XMLSerializer().serializeToString(copy);
+        }
+
+        // ---------------------------------------------------------------------
+        // Scrolling text (native data asset): right to left across the top of the TV, repeating.
+        // Starts when the first creative is on screen and stays until the ad is unloaded.
+        // No text in the ad → nothing is added to the page.
+        // ---------------------------------------------------------------------
+        const TICKER_SPEED = 120;   // player pixels per second
+
+        function startTicker(text) {
+            stopTicker();
+            if (!text) return;
+            const bar = document.createElement("div");
+            bar.id = "adTicker";
+            const span = document.createElement("span");
+            span.textContent = text;
+            bar.appendChild(span);
+            contentBox.appendChild(bar);
+            const from = bar.clientWidth, to = -span.offsetWidth;
+            span.animate(
+                [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+                { duration: (from - to) / TICKER_SPEED * 1000, iterations: Infinity, easing: "linear" });
+        }
+
+        function stopTicker() {
+            document.getElementById("adTicker")?.remove();
         }
 
         // ---------------------------------------------------------------------
@@ -1325,7 +1361,6 @@
                 adsManager = null;
             }
             videoTile.style.visibility = "hidden";
-            document.getElementById("adCaption")?.remove();
         }
 
         // ---------------------------------------------------------------------
@@ -1558,13 +1593,6 @@
 
             // Tile video (middle layer)
             if (ad.videoAsset) {
-                if (ad.caption) {
-                    const cap = document.createElement("div");
-                    cap.id = "adCaption";
-                    cap.textContent = ad.caption;
-                    videoAdContainer.appendChild(cap);
-                    applyVideoTile();
-                }
                 try {
                     playVideo(ad);
                 } catch (err) {
@@ -1587,6 +1615,7 @@
                 ad.scripts.forEach(s => s.remove());
             }
             removeVideoTile(ad);
+            stopTicker();
             imageTile.replaceChildren();
         }
 
